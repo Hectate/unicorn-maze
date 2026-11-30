@@ -41,6 +41,7 @@ This file works two ways:
 import time
 import math
 import random
+from machine import Pin
 from galactic import GalacticUnicorn
 
 graphics = None  # the launcher (or the bottom of this file) fills this in
@@ -53,16 +54,45 @@ ROWS = (HEIGHT + 1) // 2         # 6 maze cells down
 # ---- Settings you can tweak -------------------------------------------------
 GENERATE_DELAY = 0.005   # seconds between carving steps
 STEP_DELAY = 0.05        # seconds between explorer steps
-CELEBRATE_SECONDS = 3    # how long the winner's trail flows
+CELEBRATE_SECONDS = 3.5  # how long the winner's trail flows
 WIPE_DELAY = 0.02        # seconds per column of the wipe
 TRAIL_LENGTH = 60        # pixels of path before a trail's colours repeat
 
 CARVE_FLASH_MS = 400     # how long freshly carved passages glow
 EMBER_MS = 1500          # how long abandoned trail takes to cool down
 
+SPOTLIGHT_MS = 450       # how long each "closing square" takes
+SPOTLIGHT_RADIUS = 8     # how big the square starts
+
+WAVE_SPEED = 40          # victory wave speed, in pixels per second
+WAVE_FADE_MS = 400       # how long each pixel of the wave glows
+
 OPEN_RGB = (25, 25, 60)          # unexplored passage (dim blue)
 VISITED_RGB = (150, 150, 170)    # explored passage (brighter)
 CARVE_FLASH_RGB = (110, 110, 220)
+WALKING_RGB = (70, 30, 90)       # Wilson's algorithm's wandering walk
+BLACK_RGB = (0, 0, 0)
+STATE_RGB = (BLACK_RGB, OPEN_RGB, VISITED_RGB, WALKING_RGB)  # by pixel state
+
+# Which maze generator to use: "backtracker", "prim", "wilson", "division",
+# "hunt", "eller", or "cycle" (take turns, in the order of MAZE_CYCLE) or
+# "random".
+MAZE_STYLE = "cycle"
+MAZE_CYCLE = ("backtracker", "prim", "wilson", "division", "hunt", "eller")
+
+LABEL_HOLD_MS = 1200     # the algorithm's name shows alone this long...
+LABEL_FADE_MS = 800      # ...then fades out this long while the maze is drawn
+LABEL_BRIGHTNESS = 200   # 0-255
+LABEL_UPSIDE_DOWN = True  # True if the board is mounted rotated 180 degrees,
+                          # so the name still reads the right way up. This is
+                          # only the starting value: either VOL button flips
+                          # it, and the choice is remembered in SETTINGS_FILE.
+FLIP_BUTTONS = (GalacticUnicorn.SWITCH_VOLUME_UP, GalacticUnicorn.SWITCH_VOLUME_DOWN)
+SETTINGS_FILE = "maze_settings.txt"
+
+# Generators that take many small steps can show several steps per frame,
+# so they don't take too long. (Wilson's random walks take 700-2000 steps.)
+STEPS_PER_FRAME = {"wilson": 4}
 
 WARM_HUES = (0.0, 0.14)   # red -> orange -> yellow
 COOL_HUES = (0.48, 0.80)  # cyan -> blue -> purple
@@ -72,6 +102,7 @@ COOL_HUES = (0.48, 0.80)  # cyan -> blue -> purple
 WALL = 0       # nothing there
 OPEN = 1       # passage nobody has visited yet (dim)
 VISITED = 2    # passage at least one explorer has visited (brighter)
+WALKING = 3    # only while generating: Wilson's algorithm's trial walk
 
 # (dx, dy) for right, left, down, up
 DIRECTIONS = ((1, 0), (-1, 0), (0, 1), (0, -1))
@@ -115,6 +146,137 @@ def two_different_rows():
     return a * 2, b * 2
 
 
+# ---- A tiny hand-made font --------------------------------------------------
+# Each letter is 5 rows of "#" (lit) and "." (unlit). Most are 3 pixels
+# wide; M, N and W need a little more room. Only the letters the maze names
+# use are here - add more the same way. Unknown characters show as a gap.
+FONT = {
+    "A": (".#.", "#.#", "###", "#.#", "#.#"),
+    "B": ("##.", "#.#", "##.", "#.#", "##."),
+    "C": (".##", "#..", "#..", "#..", ".##"),
+    "D": ("##.", "#.#", "#.#", "#.#", "##."),
+    "E": ("###", "#..", "##.", "#..", "###"),
+    "H": ("#.#", "#.#", "###", "#.#", "#.#"),
+    "I": ("###", ".#.", ".#.", ".#.", "###"),
+    "K": ("#.#", "#.#", "##.", "#.#", "#.#"),
+    "L": ("#..", "#..", "#..", "#..", "###"),
+    "M": ("#...#", "##.##", "#.#.#", "#...#", "#...#"),
+    "N": ("#..#", "##.#", "#.##", "#..#", "#..#"),
+    "O": (".#.", "#.#", "#.#", "#.#", ".#."),
+    "P": ("##.", "#.#", "##.", "#..", "#.."),
+    "R": ("##.", "#.#", "##.", "#.#", "#.#"),
+    "S": (".##", "#..", ".#.", "..#", "##."),
+    "T": ("###", ".#.", ".#.", ".#.", ".#."),
+    "U": ("#.#", "#.#", "#.#", "#.#", "###"),
+    "V": ("#.#", "#.#", "#.#", "#.#", ".#."),
+    "W": ("#...#", "#...#", "#.#.#", "##.##", "#...#"),
+    "-": ("...", "...", "###", "...", "..."),
+    " ": ("..", "..", "..", "..", ".."),
+}
+FONT_HEIGHT = 5
+
+
+def glyph(ch):
+    return FONT.get(ch, FONT[" "])
+
+
+def text_width(text):
+    """Width in pixels, with one blank column between letters."""
+    return sum(len(glyph(ch)[0]) + 1 for ch in text) - 1
+
+
+def draw_text(text, x, y, pen, upside_down=False):
+    """
+    Draw text with its top-left at (x, y). If upside_down, everything is
+    rotated 180 degrees around the middle of the display, so (0, 0) ends up
+    in the bottom-right corner and the text reads correctly on a board
+    that's mounted upside down.
+    """
+    graphics.set_pen(pen)
+    for ch in text:
+        rows = glyph(ch)
+        for row, bits in enumerate(rows):
+            for col, bit in enumerate(bits):
+                if bit == "#":
+                    px, py = x + col, y + row
+                    if upside_down:
+                        px, py = WIDTH - 1 - px, HEIGHT - 1 - py
+                    graphics.pixel(px, py)
+        x += len(rows[0]) + 1
+
+
+# The algorithm name in the corner: (text, time it starts fading, on_top),
+# or None when nothing is showing.
+label = None
+last_label_text = ""
+upside_down = LABEL_UPSIDE_DOWN  # replaced by the saved setting in init()
+
+
+def show_label(text, on_top=False):
+    global label, last_label_text
+    label = (text, time.ticks_add(time.ticks_ms(), LABEL_HOLD_MS), on_top)
+    last_label_text = text
+
+
+def draw_label(on_top):
+    """
+    Draw the name, if it's showing on this layer. render() calls this twice:
+    first underneath everything (the usual start-of-round name, so passages
+    carved over the letters cover them up while the rest keeps fading), and
+    last on top of everything (when the flip button shows the new way up).
+    """
+    global label
+    if label is None or label[2] != on_top:
+        return
+    text, fade_start, _ = label
+    fading_for = time.ticks_diff(time.ticks_ms(), fade_start)  # negative = not yet
+    if fading_for >= LABEL_FADE_MS:
+        label = None
+        return
+    if on_top:
+        # A black backing so the words stay readable on top of the maze.
+        w, h = text_width(text) + 1, FONT_HEIGHT + 1
+        graphics.set_pen(BLACK)
+        if upside_down:
+            graphics.rectangle(WIDTH - w, HEIGHT - h, w, h)
+        else:
+            graphics.rectangle(0, 0, w, h)
+    brightness = 1 - max(0, fading_for) / LABEL_FADE_MS   # 1.0 down to 0.0
+    level = int(LABEL_BRIGHTNESS * brightness)
+    draw_text(text, 0, 0, graphics.create_pen(level, level, level), upside_down)
+
+
+# ---- The flip button --------------------------------------------------------
+def load_upside_down():
+    try:
+        with open(SETTINGS_FILE) as f:
+            return f.read().strip() == "upside down"
+    except OSError:  # no settings saved yet
+        return LABEL_UPSIDE_DOWN
+
+
+def save_upside_down():
+    try:
+        with open(SETTINGS_FILE, "w") as f:
+            f.write("upside down" if upside_down else "upright")
+    except OSError:
+        pass  # not being able to save isn't worth crashing over
+
+
+flip_was_pressed = False
+
+
+def check_flip_button():
+    """Either VOL button flips which way up the text is drawn."""
+    global upside_down, flip_was_pressed
+    pressed = any(pin.value() == 0 for pin in flip_pins)  # 0 = pressed
+    if pressed and not flip_was_pressed:  # only when it's first pressed down
+        upside_down = not upside_down
+        save_upside_down()
+        show_label(last_label_text, on_top=True)  # show the new way up
+    flip_was_pressed = pressed
+
+
 # ---- Fading pixels ("embers") -----------------------------------------------
 # A dictionary from pixel index -> (start colour, end colour, start time, ms).
 # Each frame these are drawn on top of the maze, part-way between the two
@@ -146,7 +308,14 @@ def draw_embers():
 
 
 # ---- Maze generation --------------------------------------------------------
-def carve_maze(grid):
+def open_up(grid, *pixels):
+    """Turn wall pixels into passage, with a quick flash."""
+    for p in pixels:
+        grid[p] = OPEN
+        add_ember(p, CARVE_FLASH_RGB, OPEN_RGB, CARVE_FLASH_MS)
+
+
+def carve_backtracker(grid):
     """
     Carve a maze into `grid` using the "recursive backtracker" algorithm:
     walk randomly to cells we haven't carved yet, knocking down the wall
@@ -173,16 +342,297 @@ def carve_maze(grid):
             dx, dy = random.choice(options)
             wall = idx(cx * 2 + dx, cy * 2 + dy)  # the wall pixel between
             cx, cy = cx + dx, cy + dy
-            cell = idx(cx * 2, cy * 2)            # the new cell
-            for p in (wall, cell):
-                grid[p] = OPEN
-                add_ember(p, CARVE_FLASH_RGB, OPEN_RGB, CARVE_FLASH_MS)
+            open_up(grid, wall, idx(cx * 2, cy * 2))
             stack.append((cx, cy))
             yield cx * 2, cy * 2
         else:
             stack.pop()  # dead end: back up
             if stack:
                 yield stack[-1][0] * 2, stack[-1][1] * 2
+
+
+def carve_prim(grid):
+    """
+    Carve a maze into `grid` using (randomised) Prim's algorithm.
+
+    Keep a list of "frontier" walls: walls between a carved cell and an
+    uncarved one. Each step, knock down a random frontier wall, carve the
+    cell behind it, and add that cell's walls to the frontier. Because it
+    picks from anywhere along the edge of the maze, the maze grows outwards
+    in all directions at once, with lots of short dead ends.
+
+    Like carve_backtracker, it yields the spark's (x, y) after each step.
+    """
+    frontier = []  # entries are (cx, cy, dx, dy): carved cell + direction
+
+    def carve_cell(cx, cy):
+        grid[idx(cx * 2, cy * 2)] = OPEN
+        add_ember(idx(cx * 2, cy * 2), CARVE_FLASH_RGB, OPEN_RGB, CARVE_FLASH_MS)
+        for dx, dy in DIRECTIONS:
+            nx, ny = cx + dx, cy + dy
+            if 0 <= nx < COLS and 0 <= ny < ROWS and grid[idx(nx * 2, ny * 2)] == WALL:
+                frontier.append((cx, cy, dx, dy))
+
+    carve_cell(random.randrange(COLS), random.randrange(ROWS))
+
+    while frontier:
+        # Take a random frontier wall out of the list. (Swapping it with the
+        # last entry first means pop() doesn't have to shuffle the list.)
+        i = random.randrange(len(frontier))
+        frontier[i], frontier[-1] = frontier[-1], frontier[i]
+        cx, cy, dx, dy = frontier.pop()
+
+        nx, ny = cx + dx, cy + dy
+        if grid[idx(nx * 2, ny * 2)] != WALL:
+            continue  # the cell behind it got carved another way meanwhile
+
+        open_up(grid, idx(cx * 2 + dx, cy * 2 + dy))  # the wall pixel between
+        carve_cell(nx, ny)
+        yield nx * 2, ny * 2
+
+
+def carve_wilson(grid):
+    """
+    Carve a maze into `grid` using Wilson's algorithm.
+
+    Start with one cell in the maze. Then repeatedly pick a cell that isn't
+    in the maze yet and go for a random walk from it until the walk bumps
+    into the maze. Whenever the walk crosses its own path, the loop it just
+    made is erased. When it reaches the maze, the whole walk becomes part of
+    the maze. This makes completely unbiased mazes: every possible maze is
+    equally likely.
+
+    Cells are (cx, cy) tuples here. The walk is shown with WALKING pixels.
+    """
+    def cell_px(c):
+        return idx(c[0] * 2, c[1] * 2)
+
+    def link_px(a, b):
+        # The pixel between two neighbouring cells: halfway between
+        # (2*ax, 2*ay) and (2*bx, 2*by), which is (ax+bx, ay+by).
+        return idx(a[0] + b[0], a[1] + b[1])
+
+    def in_maze(c):
+        return grid[cell_px(c)] == OPEN
+
+    todo = [(cx, cy) for cy in range(ROWS) for cx in range(COLS)]
+    first = todo.pop(random.randrange(len(todo)))
+    open_up(grid, cell_px(first))
+    yield first[0] * 2, first[1] * 2
+
+    while True:
+        # Pick a random cell that isn't in the maze yet (or stop if none left).
+        start = None
+        while todo:
+            c = todo.pop(random.randrange(len(todo)))
+            if not in_maze(c):
+                start = c
+                break
+        if start is None:
+            return
+
+        walk = [start]
+        grid[cell_px(start)] = WALKING
+        while True:
+            here = walk[-1]
+            options = []
+            for dx, dy in DIRECTIONS:
+                nx, ny = here[0] + dx, here[1] + dy
+                if 0 <= nx < COLS and 0 <= ny < ROWS:
+                    options.append((nx, ny))
+            nxt = random.choice(options)
+
+            if in_maze(nxt):
+                # Reached the maze: the whole walk becomes passage.
+                for a, b in zip(walk, walk[1:] + [nxt]):
+                    open_up(grid, cell_px(a), link_px(a, b))
+                yield nxt[0] * 2, nxt[1] * 2
+                break
+
+            if grid[cell_px(nxt)] == WALKING:
+                # Walked into our own path: erase the loop back to that cell.
+                while walk[-1] != nxt:
+                    gone = walk.pop()
+                    grid[cell_px(gone)] = WALL
+                    grid[link_px(gone, walk[-1])] = WALL
+            else:
+                grid[link_px(here, nxt)] = WALKING
+                grid[cell_px(nxt)] = WALKING
+                walk.append(nxt)
+            yield walk[-1][0] * 2, walk[-1][1] * 2
+
+
+def carve_division(grid):
+    """
+    Build a maze using "recursive division" - adding walls instead of
+    carving passages.
+
+    Start with the whole board open. Split it in two with a wall that has
+    one gap in it. Then do the same to each half, and each half of those,
+    and so on, until every chamber is only one cell wide or tall.
+    The spark draws each wall one pixel at a time.
+    """
+    # Open everything except the pixels that are always wall (odd x AND odd y).
+    for y in range(HEIGHT):
+        for x in range(WIDTH):
+            if x % 2 == 0 or y % 2 == 0:
+                open_up(grid, idx(x, y))
+    yield WIDTH // 2, HEIGHT // 2
+
+    def build_wall(x, y):
+        p = idx(x, y)
+        grid[p] = WALL
+        add_ember(p, CARVE_FLASH_RGB, BLACK_RGB, CARVE_FLASH_MS)
+
+    def divide(x0, y0, w, h):
+        """Divide the chamber of w x h cells whose top-left cell is (x0, y0)."""
+        if w < 2 or h < 2:
+            return
+        # Cut across the longer side (pick randomly if it's square).
+        if w > h or (w == h and random.getrandbits(1)):
+            # A vertical wall between cell columns wx and wx + 1.
+            wx = x0 + random.randrange(w - 1)
+            gap = y0 + random.randrange(h)
+            for cy in range(y0, y0 + h):
+                if cy != gap:
+                    build_wall(wx * 2 + 1, cy * 2)
+                    yield wx * 2 + 1, cy * 2
+            yield from divide(x0, y0, wx - x0 + 1, h)
+            yield from divide(wx + 1, y0, x0 + w - wx - 1, h)
+        else:
+            # A horizontal wall between cell rows wy and wy + 1.
+            wy = y0 + random.randrange(h - 1)
+            gap = x0 + random.randrange(w)
+            for cx in range(x0, x0 + w):
+                if cx != gap:
+                    build_wall(cx * 2, wy * 2 + 1)
+                    yield cx * 2, wy * 2 + 1
+            yield from divide(x0, y0, w, wy - y0 + 1)
+            yield from divide(x0, wy + 1, w, y0 + h - wy - 1)
+
+    yield from divide(0, 0, COLS, ROWS)
+
+
+def carve_hunt_and_kill(grid):
+    """
+    Carve a maze using "hunt and kill".
+
+    Kill: walk randomly into uncarved cells (like the backtracker) until
+    stuck. Hunt: instead of backing up, scan the board column by column for
+    an uncarved cell next to the maze, join it on, and start walking again
+    from there. The scan shows as a bar sweeping across the board.
+
+    Makes long winding corridors with fewer short dead ends.
+    """
+    def carved(cx, cy):
+        return grid[idx(cx * 2, cy * 2)] == OPEN
+
+    def neighbours(cx, cy, want_carved):
+        found = []
+        for dx, dy in DIRECTIONS:
+            nx, ny = cx + dx, cy + dy
+            if 0 <= nx < COLS and 0 <= ny < ROWS and carved(nx, ny) == want_carved:
+                found.append((dx, dy))
+        return found
+
+    cx, cy = random.randrange(COLS), random.randrange(ROWS)
+    open_up(grid, idx(cx * 2, cy * 2))
+    yield cx * 2, cy * 2
+    scan_from = 0  # every column left of this one is completely carved
+
+    while True:
+        # Kill: keep walking into uncarved cells while we can.
+        options = neighbours(cx, cy, False)
+        if options:
+            dx, dy = random.choice(options)
+            open_up(grid, idx(cx * 2 + dx, cy * 2 + dy), idx((cx + dx) * 2, (cy + dy) * 2))
+            cx, cy = cx + dx, cy + dy
+            yield cx * 2, cy * 2
+            continue
+
+        # Hunt: sweep across for an uncarved cell that touches the maze.
+        found = False
+        for hx in range(scan_from, COLS):
+            yield [(hx * 2, y) for y in range(HEIGHT)]  # the scanning bar
+            column_done = True
+            for hy in range(ROWS):
+                if carved(hx, hy):
+                    continue
+                column_done = False
+                options = neighbours(hx, hy, True)
+                if options:
+                    dx, dy = random.choice(options)
+                    open_up(grid, idx(hx * 2 + dx, hy * 2 + dy), idx(hx * 2, hy * 2))
+                    cx, cy = hx, hy
+                    found = True
+                    break
+            if column_done and hx == scan_from:
+                scan_from += 1
+            if found:
+                break
+        if not found:
+            return  # nothing left to carve
+        yield cx * 2, cy * 2
+
+
+def carve_eller(grid):
+    """
+    Carve a maze using Eller's algorithm, one column at a time, left to right.
+
+    Every cell in the current column belongs to a "set" (cells that are
+    already joined up somehow). For each column:
+      1. Cells that aren't in a set yet get a brand new set of their own.
+      2. Randomly join neighbouring cells in the column, but only if they're
+         in different sets (joining cells already connected makes a loop).
+      3. Carve some passages into the next column, at least one per set,
+         so no set gets cut off. The cells they reach join that set.
+    In the last column, every neighbouring pair in different sets is joined,
+    which connects everything into one maze.
+
+    It only ever needs to remember one column, which is why it's famous for
+    being able to make infinitely long mazes.
+    """
+    JOIN_CHANCE = 0.5          # chance of joining two cells in a column
+    EXTRA_RIGHT_CHANCE = 0.3   # chance of extra passages to the next column
+
+    sets = [None] * ROWS
+    next_set = 0
+    for cx in range(COLS):
+        last = cx == COLS - 1
+
+        # 1.
+        for cy in range(ROWS):
+            if sets[cy] is None:
+                sets[cy] = next_set
+                next_set += 1
+            open_up(grid, idx(cx * 2, cy * 2))
+        yield [(cx * 2, y) for y in range(HEIGHT)]  # a bar marking the column
+
+        # 2.
+        for cy in range(ROWS - 1):
+            if sets[cy] != sets[cy + 1] and (last or random.random() < JOIN_CHANCE):
+                open_up(grid, idx(cx * 2, cy * 2 + 1))
+                old = sets[cy + 1]
+                for i in range(ROWS):   # everything in the old set joins this one
+                    if sets[i] == old:
+                        sets[i] = sets[cy]
+                yield cx * 2, cy * 2 + 1
+        if last:
+            return
+
+        # 3.
+        groups = {}  # set -> list of rows in this column that belong to it
+        for cy in range(ROWS):
+            groups.setdefault(sets[cy], []).append(cy)
+        new_sets = [None] * ROWS
+        for s, rows in groups.items():
+            must = random.choice(rows)
+            for cy in rows:
+                if cy == must or random.random() < EXTRA_RIGHT_CHANCE:
+                    open_up(grid, idx(cx * 2 + 1, cy * 2))
+                    new_sets[cy] = s
+                    yield cx * 2 + 1, cy * 2
+        sets = new_sets
 
 
 # ---- The explorers ----------------------------------------------------------
@@ -244,7 +694,64 @@ class Explorer:
             add_ember(p, colour, VISITED_RGB, EMBER_MS)
 
 
+# ---- Victory wave -----------------------------------------------------------
+def square_rings(origin):
+    """
+    Group every pixel on the display by its distance from `origin`, measured
+    as squares (like the spotlights): rings[0] is [origin], rings[1] is the
+    square of pixels around it, rings[2] the next square out, and so on.
+
+    (To make round ripples instead, use the straight-line distance:
+     d = round(math.sqrt(dx * dx + dy * dy)).)
+    """
+    ox, oy = origin % WIDTH, origin // WIDTH
+    rings = [[] for _ in range(WIDTH + HEIGHT)]  # more than enough rings
+    for y in range(HEIGHT):
+        for x in range(WIDTH):
+            d = max(abs(x - ox), abs(y - oy))
+            rings[d].append(idx(x, y))
+    while not rings[-1]:   # drop the empty rings off the end
+        rings.pop()
+    return rings
+
+
+class Wave:
+    """A ripple of colour that spreads out across the display from a pixel."""
+
+    def __init__(self, grid, origin, colours):
+        self.grid = grid
+        self.rings = square_rings(origin)
+        self.colours = colours
+        self.started = time.ticks_ms()
+        self.next_ring = 0
+
+    def finished(self):
+        return self.next_ring >= len(self.rings)
+
+    def update(self):
+        # How far should the wave have travelled by now?
+        reached = time.ticks_diff(time.ticks_ms(), self.started) * WAVE_SPEED // 1000
+        # Light up every ring it has reached since last time, as embers that
+        # fade from the winner's colours back to whatever the pixel normally
+        # is (black wall, dim passage or explored grey).
+        while self.next_ring <= reached and not self.finished():
+            colour = self.colours[(self.next_ring * 2) % TRAIL_LENGTH]
+            for p in self.rings[self.next_ring]:
+                add_ember(p, colour, STATE_RGB[self.grid[p]], WAVE_FADE_MS)
+            self.next_ring += 1
+
+
 # ---- Drawing ----------------------------------------------------------------
+def draw_square(cx, cy, radius, pen):
+    """Outline of a square centred on (cx, cy); parts off the display are skipped."""
+    graphics.set_pen(pen)
+    for i in range(-radius, radius + 1):
+        for x, y in ((cx + i, cy - radius), (cx + i, cy + radius),
+                     (cx - radius, cy + i), (cx + radius, cy + i)):
+            if 0 <= x < WIDTH and 0 <= y < HEIGHT:
+                graphics.pixel(x, y)
+
+
 def hidden_by_other(explorer, p, explorers):
     """True if another explorer's trail passed over pixel p more recently."""
     for other in explorers:
@@ -257,6 +764,8 @@ def render(grid, explorers=(), spark=None, flowing=(), hue_shift=0):
     """Draw everything into the graphics buffer (doesn't touch the LEDs)."""
     graphics.set_pen(BLACK)
     graphics.clear()
+
+    draw_label(on_top=False)  # the algorithm's name, underneath everything
 
     # Every passage pixel, dim or bright depending on whether it's explored.
     for i in range(WIDTH * HEIGHT):
@@ -292,7 +801,11 @@ def render(grid, explorers=(), spark=None, flowing=(), hue_shift=0):
 
     if spark is not None:
         graphics.set_pen(WHITE)
-        graphics.pixel(spark[0], spark[1])
+        # A spark is one (x, y) point, or a list of points (a scanning bar).
+        for x, y in (spark if isinstance(spark, list) else [spark]):
+            graphics.pixel(x, y)
+
+    draw_label(on_top=True)  # the name after pressing the flip button
 
 
 def wait(seconds):
@@ -309,15 +822,68 @@ def wait(seconds):
         yield
 
 
+def spotlight(grid, explorers, p, rgb):
+    """A square outline that closes in on pixel p, to point it out."""
+    pen = graphics.create_pen(*rgb)
+    start = time.ticks_ms()
+    while True:
+        t = time.ticks_diff(time.ticks_ms(), start) / SPOTLIGHT_MS  # 0.0 -> 1.0
+        if t >= 1:
+            return
+        # (1 - t) squared shrinks quickly at first, then slows as it settles.
+        radius = round(SPOTLIGHT_RADIUS * (1 - t) ** 2)
+        render(grid, explorers)
+        draw_square(p % WIDTH, p // WIDTH, radius, pen)
+        yield
+
+
 # ---- The whole show, as one long generator ----------------------------------
+# Maze generator names (as used by MAZE_STYLE / MAZE_CYCLE) -> functions.
+GENERATORS = {
+    "backtracker": carve_backtracker,
+    "prim": carve_prim,
+    "wilson": carve_wilson,
+    "division": carve_division,
+    "hunt": carve_hunt_and_kill,
+    "eller": carve_eller,
+}
+
+# The names shown in the corner (only letters that are in FONT).
+LABELS = {
+    "backtracker": "BACKTRACKER",
+    "prim": "PRIM",
+    "wilson": "WILSON",
+    "division": "DIVISION",
+    "hunt": "HUNT-KILL",
+    "eller": "ELLER",
+}
+
+
 def play_forever():
+    round_number = 0
     while True:
         grid = bytearray(WIDTH * HEIGHT)  # all zeros = all WALL
         embers.clear()
 
-        for spark in carve_maze(grid):
-            render(grid, spark=spark)
-            yield from wait(GENERATE_DELAY)
+        style = MAZE_STYLE
+        if style == "cycle":
+            style = MAZE_CYCLE[round_number % len(MAZE_CYCLE)]
+        elif style == "random":
+            style = random.choice(MAZE_CYCLE)
+        round_number += 1
+        carver = GENERATORS[style](grid)
+        steps_per_frame = STEPS_PER_FRAME.get(style, 1)
+        # Show the algorithm's name on its own for a moment, before carving.
+        show_label(LABELS[style])
+        hold_end = time.ticks_add(time.ticks_ms(), LABEL_HOLD_MS)
+        while time.ticks_diff(hold_end, time.ticks_ms()) > 0:
+            render(grid)
+            yield from wait(0.02)
+
+        for step, spark in enumerate(carver):
+            if step % steps_per_frame == 0:
+                render(grid, spark=spark)
+                yield from wait(GENERATE_DELAY)
 
         # Warm starts on the left and its goal is on the right; cool is the
         # opposite. Picking two *different* rows per side means no explorer
@@ -330,6 +896,12 @@ def play_forever():
                         COOL_COLOURS, COOL_PENS)
         explorers = (warm, cool)
 
+        # Point out each starting spot and goal in turn.
+        for e in explorers:
+            colour = e.colours[TRAIL_LENGTH // 4]
+            yield from spotlight(grid, explorers, e.path[0], colour)
+            yield from spotlight(grid, explorers, e.goal, colour)
+
         while not (warm.done() or cool.done()):
             warm.step()
             cool.step()
@@ -339,16 +911,46 @@ def play_forever():
         # We have a winner (or two, if they arrived on the same step).
         winners = [e for e in explorers if e.done()]
 
-        # The loser's trail turns to embers and cools away, and from now on
-        # we only draw the winners, so nothing covers up the winning trail.
+        # The celebration happens in steps:
+        #   1. the loser's trail cools to grey, and a wave of the winner's
+        #      colours bursts out from the goal it reached;
+        #   2. once the wave has passed, everything except the winning route
+        #      fades away to darkness;
+        #   3. the winning trail keeps flowing until CELEBRATE_SECONDS is up.
+        # From now on we only draw the winners, so nothing covers their trail.
+        # (ticks_add needs a whole number, hence int().)
+        end_time = time.ticks_add(time.ticks_ms(), int(CELEBRATE_SECONDS * 1000))
+        shift = 0
+
+        # Step 1.
         for e in explorers:
             if e not in winners:
                 for n, p in enumerate(e.path):
                     add_ember(p, e.colours[n % TRAIL_LENGTH], VISITED_RGB, EMBER_MS)
+        waves = [Wave(grid, e.goal, e.colours) for e in winners]
+        while not all(w.finished() for w in waves):
+            for w in waves:
+                w.update()
+            shift -= 1
+            render(grid, winners, flowing=winners, hue_shift=shift)
+            yield from wait(0.02)
+        # Let the tail end of the wave finish glowing.
+        settle_end = time.ticks_add(time.ticks_ms(), WAVE_FADE_MS)
+        while time.ticks_diff(settle_end, time.ticks_ms()) > 0:
+            shift -= 1
+            render(grid, winners, flowing=winners, hue_shift=shift)
+            yield from wait(0.02)
 
-        end_time = time.ticks_add(time.ticks_ms(), CELEBRATE_SECONDS * 1000)
-        shift = 0
-        while time.ticks_diff(end_time, time.ticks_ms()) > 0:
+        # Step 2.
+        for p in range(WIDTH * HEIGHT):
+            if grid[p] != WALL and not any(w.on_path[p] for w in winners):
+                add_ember(p, STATE_RGB[grid[p]], BLACK_RGB, EMBER_MS)
+                grid[p] = WALL  # dark from now on
+        fade_end = time.ticks_add(time.ticks_ms(), EMBER_MS)
+
+        # Step 3: keep flowing until the time is up (and the fade has finished).
+        while (time.ticks_diff(end_time, time.ticks_ms()) > 0
+               or time.ticks_diff(fade_end, time.ticks_ms()) > 0):
             shift -= 1
             render(grid, winners, flowing=winners, hue_shift=shift)
             yield from wait(0.02)
@@ -373,15 +975,23 @@ def init():
     global WARM_COLOURS, WARM_PENS, COOL_COLOURS, COOL_PENS
     BLACK = graphics.create_pen(0, 0, 0)
     WHITE = graphics.create_pen(255, 255, 255)
-    STATE_PENS = [BLACK, graphics.create_pen(*OPEN_RGB), graphics.create_pen(*VISITED_RGB)]
+    STATE_PENS = [graphics.create_pen(*c) for c in STATE_RGB]
     WARM_COLOURS = trail_colours(WARM_HUES)
     COOL_COLOURS = trail_colours(COOL_HUES)
     WARM_PENS = [graphics.create_pen(*c) for c in WARM_COLOURS]
     COOL_PENS = [graphics.create_pen(*c) for c in COOL_COLOURS]
+
+    # The VOL buttons, read directly: each is wired to a GPIO pin that reads
+    # 0 while the button is held down (PULL_UP keeps it at 1 otherwise).
+    global flip_pins, upside_down
+    flip_pins = [Pin(n, Pin.IN, Pin.PULL_UP) for n in FLIP_BUTTONS]
+    upside_down = load_upside_down()
+
     frames = play_forever()
 
 
 def draw():
+    check_flip_button()
     next(frames)  # run the show until its next `yield`, i.e. one frame
 
 
