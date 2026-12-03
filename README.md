@@ -4,7 +4,7 @@ A maze race for Pimoroni's [Galactic Unicorn](https://github.com/pimoroni/pimoro
 
 A random maze is carved out, then two explorers race through it in opposite directions: **warm** (reds/yellows) from left to right and **cool** (blues/purples) from right to left. Neither knows the way, so each one wanders and backs out of dead ends until it finds its exit. The maze generator changes each round (six algorithms in turn).
 
-**▶ [Try it in your browser](https://hectate.github.io/unicorn-maze/maze_race.html)**: a simulated board running a JavaScript copy of the same program, no hardware needed. It also includes brief descriptions of each maze algorithm used, as well as additional controls not available when running on the board.
+**▶ [Try it in your browser](https://hectate.github.io/unicorn-maze/maze_race.html)**: a simulated board running a JavaScript copy of the same program, no hardware needed. It also includes brief descriptions of each maze algorithm used, as well as additional controls not available when running on the board. A **Board** dropdown previews how it would look on the 16×16 [Stellar Unicorn](https://github.com/pimoroni/pimoroni-pico/tree/main/micropython/modules/stellar_unicorn) and 32×32 [Cosmic Unicorn](https://github.com/pimoroni/pimoroni-pico/tree/main/micropython/modules/cosmic_unicorn).
 
 ## Files
 

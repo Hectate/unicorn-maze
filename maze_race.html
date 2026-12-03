@@ -36,8 +36,11 @@
     padding: 0;
     box-shadow: 0 10px 40px rgba(0, 0, 0, 0.6), inset 0 0 0 1px #1c1d22;
     overflow: hidden;
+    width: fit-content;  /* hug the canvas, so square boards sit centred */
+    max-width: 100%;
+    margin: 0 auto;
   }
-  canvas { display: block; width: 100%; }
+  canvas { display: block; }
   .status {
     display: flex;
     flex-wrap: wrap;
@@ -99,15 +102,15 @@
 <main>
   <h1>Maze Race</h1>
   <p class="intro">
-    A simulation of the 53&times;11 LED matrix on Pimoroni's
+    <span id="boardIntro">A simulation of the 53&times;11 LED matrix on Pimoroni's
     <a href="https://github.com/pimoroni/pimoroni-pico/blob/main/micropython/modules/galactic_unicorn/README.md" target="_blank" rel="noopener">Galactic Unicorn</a>,
-    where this originally runs in MicroPython. A random maze is carved, then two explorers race through it
+    where this originally runs in MicroPython.</span> A random maze is carved, then two explorers race through it
     in opposite directions: <span style="color:var(--warm)">warm</span> from left to right and
     <span style="color:var(--cool)">cool</span> from right to left. Neither knows the way; each wanders and
     backs out of dead ends until it finds its exit.
   </p>
 
-  <div class="board"><canvas id="leds" aria-label="Animated LED maze race" role="img"></canvas></div>
+  <div id="stage"><div class="board"><canvas id="leds" aria-label="Animated LED maze race" role="img"></canvas></div></div>
 
   <div class="status">
     <div id="status">Starting&hellip;</div>
@@ -115,6 +118,13 @@
   </div>
 
   <div class="controls">
+    <label class="field">Board
+      <select id="board">
+        <option value="galactic" selected>Galactic Unicorn (53&times;11)</option>
+        <option value="stellar">Stellar Unicorn (16&times;16)</option>
+        <option value="cosmic">Cosmic Unicorn (32&times;32)</option>
+      </select>
+    </label>
     <label class="field">Maze algorithm
       <select id="style">
         <option value="cycle">Cycle through all</option>
@@ -163,7 +173,7 @@
   This is a JavaScript port of maze_explorer.py (the MicroPython version for
   the Pimoroni Galactic Unicorn). The maze logic is translated almost line
   for line; the main differences are:
-    * PicoGraphics is replaced by `gfx`, a tiny 53x11 colour buffer with the
+    * PicoGraphics is replaced by `gfx`, a tiny board-sized colour buffer with the
       same kind of functions (setPen, pixel, clear, rectangle, line).
     * time.ticks_ms() is replaced by `clock`, a virtual clock in ms that the
       animation loop advances (so the speed slider can speed up time).
@@ -172,9 +182,30 @@
 */
 
 // ---- Board size ------------------------------------------------------------
-const WIDTH = 53, HEIGHT = 11;
-const COLS = (WIDTH + 1) / 2;   // 27 maze cells across
-const ROWS = (HEIGHT + 1) / 2;  // 6 maze cells down
+// The three Unicorn boards are the same apart from their LED grids. The maze
+// puts cells on even pixels and walls between them, so it needs an odd
+// number of LEDs each way; on the even-sized boards it leaves the last row
+// and column dark. BOARD_W/H are the LEDs on the board; WIDTH/HEIGHT are the
+// part the maze uses (on the Galactic Unicorn they are the same).
+const BOARDS = {
+  galactic: { name: "Galactic Unicorn", w: 53, h: 11,
+    url: "https://github.com/pimoroni/pimoroni-pico/blob/main/micropython/modules/galactic_unicorn/README.md" },
+  stellar: { name: "Stellar Unicorn", w: 16, h: 16,
+    url: "https://github.com/pimoroni/pimoroni-pico/tree/main/micropython/modules/stellar_unicorn" },
+  cosmic: { name: "Cosmic Unicorn", w: 32, h: 32,
+    url: "https://github.com/pimoroni/pimoroni-pico/tree/main/micropython/modules/cosmic_unicorn" },
+};
+let BOARD_W, BOARD_H, WIDTH, HEIGHT, COLS, ROWS;
+
+function setBoardSize(key) {
+  const b = BOARDS[key];
+  BOARD_W = b.w; BOARD_H = b.h;
+  WIDTH = b.w % 2 ? b.w : b.w - 1;
+  HEIGHT = b.h % 2 ? b.h : b.h - 1;
+  COLS = (WIDTH + 1) / 2;   // 27 maze cells across on the Galactic Unicorn
+  ROWS = (HEIGHT + 1) / 2;  // 6 maze cells down
+}
+setBoardSize("galactic");
 
 // ---- Settings (same names and values as the Python version) ----------------
 const GENERATE_DELAY = 0.005;
@@ -255,16 +286,18 @@ function twoDifferentRows() {
 // ---- A stand-in for PicoGraphics ---------------------------------------------
 // Pens are just [r, g, b] arrays. Drawing writes into `fb`, which the canvas
 // painter turns into LEDs once per screen refresh.
+// The buffer covers the whole board (BOARD_W x BOARD_H), not just the maze.
 const gfx = {
-  fb: new Uint8ClampedArray(WIDTH * HEIGHT * 3),
+  fb: new Uint8ClampedArray(BOARD_W * BOARD_H * 3),
   pen: BLACK_RGB,
+  resize() { this.fb = new Uint8ClampedArray(BOARD_W * BOARD_H * 3); },
   setPen(p) { this.pen = p; },
   pixel(x, y) {
-    if (x < 0 || y < 0 || x >= WIDTH || y >= HEIGHT) return;
-    const i = (y * WIDTH + x) * 3;
+    if (x < 0 || y < 0 || x >= BOARD_W || y >= BOARD_H) return;
+    const i = (y * BOARD_W + x) * 3;
     this.fb[i] = this.pen[0]; this.fb[i + 1] = this.pen[1]; this.fb[i + 2] = this.pen[2];
   },
-  clear() { for (let y = 0; y < HEIGHT; y++) for (let x = 0; x < WIDTH; x++) this.pixel(x, y); },
+  clear() { for (let y = 0; y < BOARD_H; y++) for (let x = 0; x < BOARD_W; x++) this.pixel(x, y); },
   rectangle(x, y, w, h) { for (let yy = y; yy < y + h; yy++) for (let xx = x; xx < x + w; xx++) this.pixel(xx, yy); },
   line(x1, y1, x2, y2) {
     const steps = Math.max(Math.abs(x2 - x1), Math.abs(y2 - y1));
@@ -910,11 +943,16 @@ function* playForever() {
 // the real board, the hardware does it).
 // =============================================================================
 const canvas = document.getElementById("leds");
+const stage = document.getElementById("stage");
 const ctx = canvas.getContext("2d");
-const glowCanvas = document.createElement("canvas");  // 53x11 image used for the glow
-glowCanvas.width = WIDTH; glowCanvas.height = HEIGHT;
+const glowCanvas = document.createElement("canvas");  // board-sized image used for the glow
 const glowCtx = glowCanvas.getContext("2d");
-const glowImage = glowCtx.createImageData(WIDTH, HEIGHT);
+let glowImage = null;
+function resizeGlow() {
+  glowCanvas.width = BOARD_W; glowCanvas.height = BOARD_H;
+  glowImage = glowCtx.createImageData(BOARD_W, BOARD_H);
+}
+resizeGlow();
 const supportsFilter = typeof ctx.filter === "string";
 
 const LED_FILL = 0.72;      // LED size as a fraction of the LED pitch
@@ -928,9 +966,13 @@ const gradientCache = new Map();
 
 function layout() {
   const dpr = window.devicePixelRatio || 1;
-  const cssWidth = canvas.clientWidth;
-  const pitch = cssWidth / (WIDTH + BORDER * 2);
-  const cssHeight = pitch * (HEIGHT + BORDER * 2);
+  // Fill the page width, but don't let a square board get taller than most
+  // of the window.
+  const maxHeight = Math.max(200, Math.min(window.innerHeight * 0.75, 760));
+  const pitch = Math.min(stage.clientWidth / (BOARD_W + BORDER * 2), maxHeight / (BOARD_H + BORDER * 2));
+  const cssWidth = pitch * (BOARD_W + BORDER * 2);
+  const cssHeight = pitch * (BOARD_H + BORDER * 2);
+  canvas.style.width = cssWidth + "px";
   canvas.style.height = cssHeight + "px";
   canvas.width = Math.round(cssWidth * dpr);
   canvas.height = Math.round(cssHeight * dpr);
@@ -987,7 +1029,7 @@ function paint() {
   ctx.fillStyle = "#050506";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-  // Glow: the 53x11 picture, scaled up smoothly (and blurred if the browser
+  // Glow: the board-sized picture, scaled up smoothly (and blurred if the browser
   // can), added on top of the black board so it shows in the gaps.
   const fb = gfx.fb, data = glowImage.data;
   for (let i = 0, j = 0; i < fb.length; i += 3, j += 4) {
@@ -1000,15 +1042,15 @@ function paint() {
     ctx.globalAlpha = 0.55;
     ctx.imageSmoothingEnabled = true;
     if (supportsFilter) ctx.filter = `blur(${pitch * 0.45}px)`;
-    ctx.drawImage(glowCanvas, ox, oy, WIDTH * pitch, HEIGHT * pitch);
+    ctx.drawImage(glowCanvas, ox, oy, BOARD_W * pitch, BOARD_H * pitch);
     ctx.restore();
   }
 
   // The LEDs themselves.
   const offFill = `rgb(${OFF_RGB})`;
-  for (let y = 0; y < HEIGHT; y++) {
-    for (let x = 0; x < WIDTH; x++) {
-      const j = (y * WIDTH + x) * 4;
+  for (let y = 0; y < BOARD_H; y++) {
+    for (let x = 0; x < BOARD_W; x++) {
+      const j = (y * BOARD_W + x) * 4;
       const r = data[j], g = data[j + 1], b = data[j + 2];
       ctx.setTransform(1, 0, 0, 1, ox + (x + 0.5) * pitch, oy + (y + 0.5) * pitch);
       ctx.fillStyle = (r | g | b) ? ledGradient(r, g, b) : offFill;
@@ -1051,6 +1093,28 @@ const $ = id => document.getElementById(id);
 
 $("style").addEventListener("change", e => { options.style = e.target.value; roundNumber = 0; newMaze(); });
 
+// Switching boards changes the LED grid, so everything sized from it is
+// rebuilt and a fresh round starts.
+function describeBoard(key) {
+  const b = BOARDS[key];
+  const link = `<a href="${b.url}" target="_blank" rel="noopener">${b.name}</a>`;
+  $("boardIntro").innerHTML = key === "galactic"
+    ? `A simulation of the 53&times;11 LED matrix on Pimoroni's ${link}, where this originally runs in MicroPython.`
+    : `A preview of how this would look on the ${b.w}&times;${b.h} LED matrix of Pimoroni's ${link} ` +
+      `(the MicroPython version is written for the Galactic Unicorn). A maze needs an odd number of LEDs ` +
+      `each way, so here the last row and column stay dark.`;
+}
+$("board").addEventListener("change", e => {
+  setBoardSize(e.target.value);
+  gfx.resize();
+  resizeGlow();
+  describeBoard(e.target.value);
+  layout();
+  roundNumber = 0;
+  newMaze();
+});
+window.addEventListener("resize", layout);  // the height limit depends on the window height
+
 $("speed").addEventListener("input", e => {
   options.speed = Math.pow(2, Number(e.target.value));
   const s = options.speed;
@@ -1079,7 +1143,7 @@ document.addEventListener("keydown", e => {
   if (e.key === "n" || e.key === "N") newMaze();
 });
 
-new ResizeObserver(layout).observe(canvas);
+new ResizeObserver(layout).observe(stage);
 buildCurve();
 layout();
 requestAnimationFrame(frame);
