@@ -1,10 +1,20 @@
 # Unicorn Maze
 
-A maze race for Pimoroni's [Galactic Unicorn](https://github.com/pimoroni/pimoroni-pico/blob/main/micropython/modules/galactic_unicorn/README.md) (53×11 LEDs), written in MicroPython.
+Two maze effects for Pimoroni's [Galactic Unicorn](https://github.com/pimoroni/pimoroni-pico/blob/main/micropython/modules/galactic_unicorn/README.md) (53×11 LEDs), written in MicroPython. In both, the maze generator changes each round (six algorithms in turn).
 
-A random maze is carved out, then two explorers race through it in opposite directions: **warm** (reds/yellows) from left to right and **cool** (blues/purples) from right to left. Neither knows the way, so each one wanders and backs out of dead ends until it finds its exit. The maze generator changes each round (six algorithms in turn).
+Each one can also be tried in your browser: a simulated board running a JavaScript copy of the same program, no hardware needed. The browser versions include brief descriptions of each maze algorithm and extra controls not available on the board, and a **Board** dropdown previews how they would look on the 16×16 [Stellar Unicorn](https://github.com/pimoroni/pimoroni-pico/tree/main/micropython/modules/stellar_unicorn) and 32×32 [Cosmic Unicorn](https://github.com/pimoroni/pimoroni-pico/tree/main/micropython/modules/cosmic_unicorn).
 
-**▶ [Try it in your browser](https://hectate.github.io/unicorn-maze/maze_race.html)**: a simulated board running a JavaScript copy of the same program, no hardware needed. It also includes brief descriptions of each maze algorithm used, as well as additional controls not available when running on the board. A **Board** dropdown previews how it would look on the 16×16 [Stellar Unicorn](https://github.com/pimoroni/pimoroni-pico/tree/main/micropython/modules/stellar_unicorn) and 32×32 [Cosmic Unicorn](https://github.com/pimoroni/pimoroni-pico/tree/main/micropython/modules/cosmic_unicorn).
+### Maze race
+
+A random maze is carved out, then two explorers race through it in opposite directions: **warm** (reds/yellows) from left to right and **cool** (blues/purples) from right to left. Neither knows the way, so each one wanders and backs out of dead ends until it finds its exit.
+
+**▶ [Try the maze race in your browser](https://hectate.github.io/unicorn-maze/maze_race.html)**
+
+### Maze crawler
+
+One explorer wanders a hidden maze. The left of the board shows what it sees, like an old dungeon crawler; the right is its map, filled in only as it sees the walls around it, with a rainbow trail of everywhere it has been. It can only see a few steps ahead, crosses off short dead ends it can see, and heads for the glowing exit once it spots it (or, in the other mode, explores the whole maze).
+
+**▶ [Try the maze crawler in your browser](https://hectate.github.io/unicorn-maze/maze_crawler.html)**
 
 ## Files
 
@@ -13,8 +23,8 @@ A random maze is carved out, then two explorers race through it in opposite dire
 | [maze_explorer.py](maze_explorer.py) | The maze race itself |
 | [maze_crawler.py](maze_crawler.py) | The maze crawler: one explorer, a first-person view beside a map that's revealed as it explores |
 | [main.py](main.py) | The board's launcher menu, with both mazes added |
-| [maze_race.html](maze_race.html) | The browser version linked above |
-| [maze_crawler.html](maze_crawler.html) | The browser version of the maze crawler, where it was prototyped |
+| [maze_race.html](maze_race.html) | The browser version of the maze race, linked above |
+| [maze_crawler.html](maze_crawler.html) | The browser version of the maze crawler, linked above (where it was prototyped) |
 
 ## Changes to the board's original program
 
