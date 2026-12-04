@@ -1,0 +1,1391 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Maze Crawler</title>
+<style>
+  :root {
+    --bg: #0d0e11;
+    --panel: #16181d;
+    --text: #e6e6ea;
+    --muted: #9a9ca6;
+    --accent: #7aa2ff;
+    --border: #262932;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  main {
+    max-width: 1100px;
+    margin: 0 auto;
+    padding: 24px 16px 40px;
+  }
+  h1 { font-size: 1.5rem; margin: 0 0 4px; }
+  .intro { color: var(--muted); margin: 0 0 20px; max-width: 70ch; }
+  .intro a { color: var(--accent); }
+  .board {
+    background: #050506;
+    border-radius: 10px;
+    padding: 0;
+    box-shadow: 0 10px 40px rgba(0, 0, 0, 0.6), inset 0 0 0 1px #1c1d22;
+    overflow: hidden;
+    width: fit-content;  /* hug the canvas, so square boards sit centred */
+    max-width: 100%;
+    margin: 0 auto;
+  }
+  canvas { display: block; }
+  .status {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 24px;
+    justify-content: space-between;
+    margin: 12px 2px 20px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .status b { color: var(--text); font-weight: 600; }
+  .controls {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 16px;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 16px 24px;
+    align-items: end;
+  }
+  label.field { display: flex; flex-direction: column; gap: 6px; color: var(--muted); font-size: 0.9rem; }
+  label.field span.value { color: var(--text); }
+  select, button {
+    font: inherit;
+    color: var(--text);
+    background: #20232b;
+    border: 1px solid #333744;
+    border-radius: 6px;
+    padding: 7px 10px;
+  }
+  button { cursor: pointer; }
+  button:hover, select:hover { border-color: #4a5063; }
+  button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  input[type="range"] { width: 100%; accent-color: var(--accent); }
+  .buttons { display: flex; gap: 10px; flex-wrap: wrap; }
+  .checks { display: flex; gap: 18px; flex-wrap: wrap; color: var(--muted); font-size: 0.9rem; }
+  .checks label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+  input[type="checkbox"] { accent-color: var(--accent); width: 16px; height: 16px; }
+  .info {
+    margin-top: 16px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 14px 16px;
+  }
+  .info h2 { font-size: 1rem; margin: 0 0 6px; }
+  .info p { margin: 0 0 8px; max-width: 80ch; }
+  .info .links { margin: 0; font-size: 0.9rem; color: var(--muted); }
+  .info a { color: var(--accent); }
+  .legend { margin-top: 20px; color: var(--muted); font-size: 0.9rem; max-width: 75ch; }
+  .legend p { margin: 0 0 8px; }
+  .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin: 0 4px 0 2px; vertical-align: -1px; }
+  kbd { font: 0.85em ui-monospace, monospace; background: #20232b; border: 1px solid #333744; border-radius: 4px; padding: 1px 5px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Maze Crawler</h1>
+  <p class="intro">
+    <span id="boardIntro">A simulation of the 53&times;11 LED matrix on Pimoroni's
+    <a href="https://github.com/pimoroni/pimoroni-pico/blob/main/micropython/modules/galactic_unicorn/README.md" target="_blank" rel="noopener">Galactic Unicorn</a>.</span>
+    One explorer wanders a hidden maze. The left of the board is what it sees, like an old
+    dungeon crawler; the right is its map, filled in only as it sees the walls around it.
+    (The two-explorer version is <a href="maze_race.html">Maze Race</a>.)
+  </p>
+
+  <div id="stage"><div class="board"><canvas id="leds" aria-label="Animated first-person maze explorer" role="img"></canvas></div></div>
+
+  <div class="status">
+    <div id="status">Starting&hellip;</div>
+    <div id="stats"></div>
+  </div>
+
+  <div class="controls">
+    <label class="field">Board
+      <select id="board">
+        <option value="galactic" selected>Galactic Unicorn (53&times;11)</option>
+        <option value="stellar">Stellar Unicorn (16&times;16)</option>
+        <option value="cosmic">Cosmic Unicorn (32&times;32)</option>
+      </select>
+    </label>
+    <label class="field">Maze algorithm
+      <select id="style">
+        <option value="cycle">Cycle through all</option>
+        <option value="random">Random each round</option>
+        <option value="backtracker">Recursive backtracker</option>
+        <option value="prim">Prim's</option>
+        <option value="wilson">Wilson's</option>
+        <option value="division">Recursive division</option>
+        <option value="hunt">Hunt-and-kill</option>
+        <option value="eller">Eller's</option>
+      </select>
+    </label>
+    <label class="field">Goal
+      <select id="goal">
+        <option value="exit" selected>Find the exit</option>
+        <option value="all">Explore everything</option>
+      </select>
+    </label>
+    <label class="field">Speed: <span class="value" id="speedValue">1&times;</span>
+      <input id="speed" type="range" min="-2" max="3" step="0.25" value="0">
+    </label>
+    <label class="field">Brightness: <span class="value" id="brightValue">85%</span>
+      <input id="bright" type="range" min="20" max="100" step="1" value="85">
+    </label>
+    <div class="buttons">
+      <button id="pause" type="button">Pause</button>
+      <button id="newMaze" type="button">New maze</button>
+    </div>
+    <div class="checks">
+      <label><input type="checkbox" id="glow" checked> LED glow</label>
+      <label><input type="checkbox" id="names" checked> Show algorithm name</label>
+    </div>
+  </div>
+
+  <section class="info" id="info" aria-live="polite">
+    <h2 id="infoTitle">Maze algorithm</h2>
+    <p id="infoText"></p>
+    <p class="links" id="infoLinks"></p>
+  </section>
+
+  <div class="legend">
+    <p><b>View:</b> walls are coloured by where they are in the maze, so the colours drift as the explorer
+      moves; the darker blocks are the corner pillars between wall panels. The glowing white wall is the exit.</p>
+    <p><b>Map:</b> <span class="swatch" style="background:#5a5a78"></span>walls it has seen; everything else
+      stays black (including passages it has seen but not walked)
+      &nbsp; <span class="swatch" style="background:linear-gradient(90deg,#f33,#fd3,#3f6,#3df,#63f,#f3d)"></span>where it has been, in order
+      (dimmer once it backs out of a dead end; the same colours show on the floor in the view)
+      &nbsp; <span class="swatch" style="background:#999"></span>a quick flash when it spots a dead end from a distance and crosses it off
+      &nbsp; <span class="swatch" style="background:#fff"></span>the explorer.</p>
+    <p>Shortcuts: <kbd>Space</kbd> pause, <kbd>N</kbd> new maze.</p>
+  </div>
+</main>
+
+<script>
+"use strict";
+/*
+  A first-person version of the maze explorer, prototyped in the browser
+  before being ported to MicroPython. It shares the board simulator, the font
+  and the maze generators with maze_race.html (which is a port of
+  maze_explorer.py); the explorer, the view and the map are new.
+
+  How the view works (a "raycaster", the trick behind early 3D games):
+    For every column of LEDs in the view, shoot a ray from the explorer's eye
+    across the maze until it hits a wall. The further away the wall, the
+    shorter it is drawn. Do that for every column and you get a 3D-looking
+    corridor from nothing but a flat grid.
+*/
+
+// ---- Board size and layout ---------------------------------------------------
+// Each board is split into a first-person VIEW and a top-down MAP. The maze is
+// the size of the map, which needs an odd number of LEDs each way.
+const BOARDS = {
+  galactic: { name: "Galactic Unicorn", w: 53, h: 11,
+    url: "https://github.com/pimoroni/pimoroni-pico/blob/main/micropython/modules/galactic_unicorn/README.md",
+    view: { x: 0, y: 0, w: 15, h: 11 }, map: { x: 16, y: 0, w: 37, h: 11 } },
+  stellar: { name: "Stellar Unicorn", w: 16, h: 16,
+    url: "https://github.com/pimoroni/pimoroni-pico/tree/main/micropython/modules/stellar_unicorn",
+    view: { x: 0, y: 0, w: 16, h: 7 }, map: { x: 0, y: 8, w: 15, h: 7 } },
+  cosmic: { name: "Cosmic Unicorn", w: 32, h: 32,
+    url: "https://github.com/pimoroni/pimoroni-pico/tree/main/micropython/modules/cosmic_unicorn",
+    view: { x: 0, y: 0, w: 32, h: 15 }, map: { x: 0, y: 16, w: 31, h: 15 } },
+};
+let BOARD_W, BOARD_H, VIEW, MAP, WIDTH, HEIGHT, COLS, ROWS;
+
+function setBoardSize(key) {
+  const b = BOARDS[key];
+  BOARD_W = b.w; BOARD_H = b.h;
+  VIEW = b.view; MAP = b.map;
+  WIDTH = MAP.w; HEIGHT = MAP.h;  // the maze itself
+  COLS = (WIDTH + 1) / 2;         // 19 maze cells across on the Galactic Unicorn
+  ROWS = (HEIGHT + 1) / 2;        // 6 maze cells down
+}
+setBoardSize("galactic");
+
+// ---- Settings ----------------------------------------------------------------
+// Movement (milliseconds).
+const MOVE_MS = 230;            // walk one pixel forward
+const TURN_MS = 320;            // turn 90 degrees
+const TURN_AROUND_MS = 520;     // turn 180 degrees
+const DEAD_END_PAUSE_MS = 250;  // stop and "look" at a dead end before turning round
+const SPOTTED_PAUSE_MS = 200;   // pause after turning to see a passage is a dead end
+const BACKTRACK_SPEEDUP = 1.6;  // walk faster through places it has already been
+const STRAIGHT_BIAS = 0.35;     // extra chance of carrying straight on at a junction
+
+// The first-person view.
+const WALL_SCALE = 1.05;        // wall height at distance 1, as a fraction of the view height
+const SUBRAYS = 3;              // rays per LED column, averaged for smoother motion
+const SIGHT_DISTANCE = 5;       // how far it can see, in blocks (map pixels); further is dark and stays unrevealed
+const FOG_CURVE = 0.5;          // how the light falls off towards the sight distance (1 = evenly, lower = stays bright longer)
+const SIDE_SHADE = 0.82;        // walls facing one way are a bit darker than the other
+const FLOOR_RGB = [40, 30, 55]; // floor colour nearest the explorer (it fades to the horizon)
+const FLOOR_TRAIL_LEVEL = 0.55; // the trail on the floor, as a fraction of its brightness on the map (0 = off)
+const CEILING_RGB = [0, 0, 0];
+const DOOR_RGB = [255, 245, 215];
+
+// Wall colours: a hue that drifts slowly across the maze, darker pillars.
+const WALL_HUE_SPREAD = [0.16, 0.10];  // how far the hue drifts along x and y
+const PANEL_SV = [0.85, 1.0];          // saturation and brightness of wall panels
+const PILLAR_SV = [0.55, 0.6];        // ...and of the pillars at wall corners
+
+// The map.
+// Passages it has seen but not walked are left black ("hollow"), so the only
+// things lit on the map are walls and the trail.
+const MAP_WALL_RGB = [90, 90, 120];  // every wall it has seen: one plain colour, so passages stand out
+const RULED_OUT_FLASH_RGB = [150, 150, 150];  // dead ends it spots flash, then go back to black
+const RULED_OUT_FLASH_MS = 600;
+const RAINBOW_STEP = 1 / 48;      // hue change per newly visited pixel
+const DEAD_END_LEVEL = 0.4;       // brightness of trail it has backed out of
+const REVEAL_FADE_MS = 350;       // newly seen pixels fade in on the map
+
+// Rounds.
+const LABEL_HOLD_MS = 1200;
+const LABEL_FADE_MS = 800;
+const LABEL_BRIGHTNESS = 200;
+const FADE_IN_MS = 700;
+const EXIT_WALK_MS = 900;
+const CELEBRATE_MS = 3500;
+const REVEAL_WAVE_MS = 25;        // per pixel of distance, for the reveal at the end
+const WIPE_MS = 1500;             // how long the wipe across the board takes
+
+const MAZE_CYCLE = ["backtracker", "prim", "wilson", "division", "hunt", "eller"];
+
+// One "board frame" of virtual time per generator step.
+const FRAME_MS = 12;
+
+// Pixel states (the generators use these).
+const WALL = 0, OPEN = 1, VISITED = 2, WALKING = 3;
+const DIRECTIONS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+// The explorer's headings, in clockwise order so +1 is a right turn.
+// (y goes down the screen, so "south" is +y.)
+const HEADINGS = [[1, 0], [0, 1], [-1, 0], [0, -1]];  // east, south, west, north
+
+const BLACK_RGB = [0, 0, 0];
+const WHITE = [255, 255, 255];
+
+// Things the page controls can change.
+const options = { style: "cycle", goal: "exit", speed: 1, paused: false, brightness: 0.85, glow: true, names: true };
+
+// ---- Small helpers -------------------------------------------------------------
+const randrange = n => Math.floor(Math.random() * n);
+const choice = list => list[randrange(list.length)];
+const mod = (a, n) => ((a % n) + n) % n;
+const idx = (x, y) => y * WIDTH + x;
+const inMaze = (x, y) => x >= 0 && x < WIDTH && y >= 0 && y < HEIGHT;
+const clamp01 = v => Math.max(0, Math.min(1, v));
+const smooth = t => t * t * (3 - 2 * t);  // ease in and out
+const scaled = (rgb, k) => [Math.floor(rgb[0] * k), Math.floor(rgb[1] * k), Math.floor(rgb[2] * k)];
+
+let clock = 0;  // virtual time in ms, like time.ticks_ms()
+
+function hsvToRgb(h, s, v) {
+  h = mod(h, 1);
+  const i = Math.floor(h * 6) % 6;
+  const f = h * 6 - Math.floor(h * 6);
+  const p = v * (1 - s), q = v * (1 - f * s), t = v * (1 - (1 - f) * s);
+  const [r, g, b] = [[v, t, p], [q, v, p], [p, v, t], [p, q, v], [t, p, v], [v, p, q]][i];
+  return [Math.floor(r * 255), Math.floor(g * 255), Math.floor(b * 255)];
+}
+
+// ---- A stand-in for PicoGraphics ---------------------------------------------
+const gfx = {
+  fb: new Uint8ClampedArray(BOARD_W * BOARD_H * 3),
+  pen: BLACK_RGB,
+  resize() { this.fb = new Uint8ClampedArray(BOARD_W * BOARD_H * 3); },
+  setPen(p) { this.pen = p; },
+  pixel(x, y) {
+    if (x < 0 || y < 0 || x >= BOARD_W || y >= BOARD_H) return;
+    const i = (y * BOARD_W + x) * 3;
+    this.fb[i] = this.pen[0]; this.fb[i + 1] = this.pen[1]; this.fb[i + 2] = this.pen[2];
+  },
+  clear() { for (let y = 0; y < BOARD_H; y++) for (let x = 0; x < BOARD_W; x++) this.pixel(x, y); },
+  rectangle(x, y, w, h) { for (let yy = y; yy < y + h; yy++) for (let xx = x; xx < x + w; xx++) this.pixel(xx, yy); },
+  line(x1, y1, x2, y2) {
+    const steps = Math.max(Math.abs(x2 - x1), Math.abs(y2 - y1));
+    for (let i = 0; i <= steps; i++) {
+      const t = steps ? i / steps : 0;
+      this.pixel(Math.round(x1 + (x2 - x1) * t), Math.round(y1 + (y2 - y1) * t));
+    }
+  },
+};
+
+// ---- The tiny hand-made font ---------------------------------------------------
+const FONT = {
+  "A": [".#.", "#.#", "###", "#.#", "#.#"],
+  "B": ["##.", "#.#", "##.", "#.#", "##."],
+  "C": [".##", "#..", "#..", "#..", ".##"],
+  "D": ["##.", "#.#", "#.#", "#.#", "##."],
+  "E": ["###", "#..", "##.", "#..", "###"],
+  "H": ["#.#", "#.#", "###", "#.#", "#.#"],
+  "I": ["###", ".#.", ".#.", ".#.", "###"],
+  "K": ["#.#", "#.#", "##.", "#.#", "#.#"],
+  "L": ["#..", "#..", "#..", "#..", "###"],
+  "M": ["#...#", "##.##", "#.#.#", "#...#", "#...#"],
+  "N": ["#..#", "##.#", "#.##", "#..#", "#..#"],
+  "O": [".#.", "#.#", "#.#", "#.#", ".#."],
+  "P": ["##.", "#.#", "##.", "#..", "#.."],
+  "R": ["##.", "#.#", "##.", "#.#", "#.#"],
+  "S": [".##", "#..", ".#.", "..#", "##."],
+  "T": ["###", ".#.", ".#.", ".#.", ".#."],
+  "U": ["#.#", "#.#", "#.#", "#.#", "###"],
+  "V": ["#.#", "#.#", "#.#", "#.#", ".#."],
+  "W": ["#...#", "#...#", "#.#.#", "##.##", "#...#"],
+  "-": ["...", "...", "###", "...", "..."],
+  " ": ["..", "..", "..", "..", ".."],
+};
+const glyph = ch => FONT[ch] || FONT[" "];
+
+function drawText(text, x, y, pen) {
+  gfx.setPen(pen);
+  for (const ch of text) {
+    const rows = glyph(ch);
+    rows.forEach((bits, row) => {
+      for (let col = 0; col < bits.length; col++) if (bits[col] === "#") gfx.pixel(x + col, y + row);
+    });
+    x += rows[0].length + 1;
+  }
+}
+
+const textWidth = text => [...text].reduce((w, ch) => w + glyph(ch)[0].length + 1, -1);
+
+let label = null;  // { text, fadeStart } or null
+
+function showLabel(text) { label = { text, fadeStart: clock + LABEL_HOLD_MS }; }
+
+// The label is drawn in the middle of the whole board, before the round starts.
+function drawLabel() {
+  if (!label) return;
+  const fadingFor = clock - label.fadeStart;
+  if (!options.names || fadingFor >= LABEL_FADE_MS) { label = null; return; }
+  const level = Math.floor(LABEL_BRIGHTNESS * (1 - Math.max(0, fadingFor) / LABEL_FADE_MS));
+  const x = Math.max(0, Math.floor((BOARD_W - textWidth(label.text)) / 2));
+  drawText(label.text, x, Math.floor((BOARD_H - 5) / 2), [level, level, level]);
+}
+
+// ---- Maze generators (the same as maze_race.html) -----------------------------
+// The maze is carved out of sight here, so the carving flashes aren't needed.
+const CARVE_FLASH_RGB = [0, 0, 0], OPEN_RGB = [0, 0, 0], CARVE_FLASH_MS = 0;
+function addEmber() {}
+
+function openUp(grid, ...pixels) {
+  for (const p of pixels) {
+    grid[p] = OPEN;
+    addEmber(p, CARVE_FLASH_RGB, OPEN_RGB, CARVE_FLASH_MS);
+  }
+}
+
+function* carveBacktracker(grid) {
+  let cx = randrange(COLS), cy = randrange(ROWS);
+  grid[idx(cx * 2, cy * 2)] = OPEN;
+  const stack = [[cx, cy]];
+  while (stack.length) {
+    [cx, cy] = stack[stack.length - 1];
+    const options = [];
+    for (const [dx, dy] of DIRECTIONS) {
+      const nx = cx + dx, ny = cy + dy;
+      if (nx >= 0 && nx < COLS && ny >= 0 && ny < ROWS && grid[idx(nx * 2, ny * 2)] === WALL) options.push([dx, dy]);
+    }
+    if (options.length) {
+      const [dx, dy] = choice(options);
+      const wall = idx(cx * 2 + dx, cy * 2 + dy);
+      cx += dx; cy += dy;
+      openUp(grid, wall, idx(cx * 2, cy * 2));
+      stack.push([cx, cy]);
+      yield [cx * 2, cy * 2];
+    } else {
+      stack.pop();
+      if (stack.length) { const [tx, ty] = stack[stack.length - 1]; yield [tx * 2, ty * 2]; }
+    }
+  }
+}
+
+function* carvePrim(grid) {
+  const frontier = [];  // [cx, cy, dx, dy]: a carved cell and a direction
+  function carveCell(cx, cy) {
+    grid[idx(cx * 2, cy * 2)] = OPEN;
+    addEmber(idx(cx * 2, cy * 2), CARVE_FLASH_RGB, OPEN_RGB, CARVE_FLASH_MS);
+    for (const [dx, dy] of DIRECTIONS) {
+      const nx = cx + dx, ny = cy + dy;
+      if (nx >= 0 && nx < COLS && ny >= 0 && ny < ROWS && grid[idx(nx * 2, ny * 2)] === WALL) frontier.push([cx, cy, dx, dy]);
+    }
+  }
+  carveCell(randrange(COLS), randrange(ROWS));
+  while (frontier.length) {
+    const i = randrange(frontier.length);
+    [frontier[i], frontier[frontier.length - 1]] = [frontier[frontier.length - 1], frontier[i]];
+    const [cx, cy, dx, dy] = frontier.pop();
+    const nx = cx + dx, ny = cy + dy;
+    if (grid[idx(nx * 2, ny * 2)] !== WALL) continue;
+    openUp(grid, idx(cx * 2 + dx, cy * 2 + dy));
+    carveCell(nx, ny);
+    yield [nx * 2, ny * 2];
+  }
+}
+
+function* carveWilson(grid) {
+  const cellPx = c => idx(c[0] * 2, c[1] * 2);
+  const linkPx = (a, b) => idx(a[0] + b[0], a[1] + b[1]);
+  const inMaze = c => grid[cellPx(c)] === OPEN;
+
+  const todo = [];
+  for (let cy = 0; cy < ROWS; cy++) for (let cx = 0; cx < COLS; cx++) todo.push([cx, cy]);
+  const first = todo.splice(randrange(todo.length), 1)[0];
+  openUp(grid, cellPx(first));
+  yield [first[0] * 2, first[1] * 2];
+
+  while (true) {
+    let start = null;
+    while (todo.length) {
+      const c = todo.splice(randrange(todo.length), 1)[0];
+      if (!inMaze(c)) { start = c; break; }
+    }
+    if (!start) return;
+
+    const walk = [start];
+    grid[cellPx(start)] = WALKING;
+    while (true) {
+      const here = walk[walk.length - 1];
+      const options = [];
+      for (const [dx, dy] of DIRECTIONS) {
+        const nx = here[0] + dx, ny = here[1] + dy;
+        if (nx >= 0 && nx < COLS && ny >= 0 && ny < ROWS) options.push([nx, ny]);
+      }
+      const next = choice(options);
+
+      if (inMaze(next)) {
+        // Reached the maze: the whole walk becomes passage.
+        const path = walk.concat([next]);
+        for (let i = 0; i < walk.length; i++) openUp(grid, cellPx(path[i]), linkPx(path[i], path[i + 1]));
+        yield [next[0] * 2, next[1] * 2];
+        break;
+      }
+      if (grid[cellPx(next)] === WALKING) {
+        // Walked into our own path: erase the loop back to that cell.
+        while (walk[walk.length - 1][0] !== next[0] || walk[walk.length - 1][1] !== next[1]) {
+          const gone = walk.pop();
+          grid[cellPx(gone)] = WALL;
+          grid[linkPx(gone, walk[walk.length - 1])] = WALL;
+        }
+      } else {
+        grid[linkPx(here, next)] = WALKING;
+        grid[cellPx(next)] = WALKING;
+        walk.push(next);
+      }
+      const head = walk[walk.length - 1];
+      yield [head[0] * 2, head[1] * 2];
+    }
+  }
+}
+
+function* carveDivision(grid) {
+  for (let y = 0; y < HEIGHT; y++)
+    for (let x = 0; x < WIDTH; x++)
+      if (x % 2 === 0 || y % 2 === 0) openUp(grid, idx(x, y));
+  yield [Math.floor(WIDTH / 2), Math.floor(HEIGHT / 2)];
+
+  function buildWall(x, y) {
+    const p = idx(x, y);
+    grid[p] = WALL;
+    addEmber(p, CARVE_FLASH_RGB, BLACK_RGB, CARVE_FLASH_MS);
+  }
+  function* divide(x0, y0, w, h) {
+    if (w < 2 || h < 2) return;
+    if (w > h || (w === h && Math.random() < 0.5)) {
+      const wx = x0 + randrange(w - 1), gap = y0 + randrange(h);
+      for (let cy = y0; cy < y0 + h; cy++) if (cy !== gap) { buildWall(wx * 2 + 1, cy * 2); yield [wx * 2 + 1, cy * 2]; }
+      yield* divide(x0, y0, wx - x0 + 1, h);
+      yield* divide(wx + 1, y0, x0 + w - wx - 1, h);
+    } else {
+      const wy = y0 + randrange(h - 1), gap = x0 + randrange(w);
+      for (let cx = x0; cx < x0 + w; cx++) if (cx !== gap) { buildWall(cx * 2, wy * 2 + 1); yield [cx * 2, wy * 2 + 1]; }
+      yield* divide(x0, y0, w, wy - y0 + 1);
+      yield* divide(x0, wy + 1, w, y0 + h - wy - 1);
+    }
+  }
+  yield* divide(0, 0, COLS, ROWS);
+}
+
+function* carveHuntAndKill(grid) {
+  const carved = (cx, cy) => grid[idx(cx * 2, cy * 2)] === OPEN;
+  const neighbours = (cx, cy, wantCarved) => {
+    const found = [];
+    for (const [dx, dy] of DIRECTIONS) {
+      const nx = cx + dx, ny = cy + dy;
+      if (nx >= 0 && nx < COLS && ny >= 0 && ny < ROWS && carved(nx, ny) === wantCarved) found.push([dx, dy]);
+    }
+    return found;
+  };
+  const column = x => Array.from({ length: HEIGHT }, (_, y) => [x, y]);
+
+  let cx = randrange(COLS), cy = randrange(ROWS);
+  openUp(grid, idx(cx * 2, cy * 2));
+  yield [cx * 2, cy * 2];
+  let scanFrom = 0;
+
+  while (true) {
+    const options = neighbours(cx, cy, false);
+    if (options.length) {
+      const [dx, dy] = choice(options);
+      openUp(grid, idx(cx * 2 + dx, cy * 2 + dy), idx((cx + dx) * 2, (cy + dy) * 2));
+      cx += dx; cy += dy;
+      yield [cx * 2, cy * 2];
+      continue;
+    }
+    let found = false;
+    for (let hx = scanFrom; hx < COLS; hx++) {
+      yield column(hx * 2);  // the scanning bar
+      let columnDone = true;
+      for (let hy = 0; hy < ROWS; hy++) {
+        if (carved(hx, hy)) continue;
+        columnDone = false;
+        const opts = neighbours(hx, hy, true);
+        if (opts.length) {
+          const [dx, dy] = choice(opts);
+          openUp(grid, idx(hx * 2 + dx, hy * 2 + dy), idx(hx * 2, hy * 2));
+          cx = hx; cy = hy; found = true;
+          break;
+        }
+      }
+      if (columnDone && hx === scanFrom) scanFrom += 1;
+      if (found) break;
+    }
+    if (!found) return;
+    yield [cx * 2, cy * 2];
+  }
+}
+
+function* carveEller(grid) {
+  const JOIN_CHANCE = 0.5, EXTRA_RIGHT_CHANCE = 0.3;
+  const column = x => Array.from({ length: HEIGHT }, (_, y) => [x, y]);
+  let sets = new Array(ROWS).fill(null);
+  let nextSet = 0;
+  for (let cx = 0; cx < COLS; cx++) {
+    const last = cx === COLS - 1;
+    for (let cy = 0; cy < ROWS; cy++) {
+      if (sets[cy] === null) sets[cy] = nextSet++;
+      openUp(grid, idx(cx * 2, cy * 2));
+    }
+    yield column(cx * 2);
+
+    for (let cy = 0; cy < ROWS - 1; cy++) {
+      if (sets[cy] !== sets[cy + 1] && (last || Math.random() < JOIN_CHANCE)) {
+        openUp(grid, idx(cx * 2, cy * 2 + 1));
+        const old = sets[cy + 1];
+        for (let i = 0; i < ROWS; i++) if (sets[i] === old) sets[i] = sets[cy];
+        yield [cx * 2, cy * 2 + 1];
+      }
+    }
+    if (last) return;
+
+    const groups = new Map();
+    for (let cy = 0; cy < ROWS; cy++) {
+      if (!groups.has(sets[cy])) groups.set(sets[cy], []);
+      groups.get(sets[cy]).push(cy);
+    }
+    const newSets = new Array(ROWS).fill(null);
+    for (const [s, rows] of groups) {
+      const must = choice(rows);
+      for (const cy of rows) {
+        if (cy === must || Math.random() < EXTRA_RIGHT_CHANCE) {
+          openUp(grid, idx(cx * 2 + 1, cy * 2));
+          newSets[cy] = s;
+          yield [cx * 2 + 1, cy * 2];
+        }
+      }
+    }
+    sets = newSets;
+  }
+}
+
+const GENERATORS = {
+  backtracker: carveBacktracker, prim: carvePrim, wilson: carveWilson,
+  division: carveDivision, hunt: carveHuntAndKill, eller: carveEller,
+};
+const LABELS = {
+  backtracker: "BACKTRACKER", prim: "PRIM", wilson: "WILSON",
+  division: "DIVISION", hunt: "HUNT-KILL", eller: "ELLER",
+};
+const NICE_NAMES = {
+  backtracker: "Recursive backtracker", prim: "Prim's", wilson: "Wilson's",
+  division: "Recursive division", hunt: "Hunt-and-kill", eller: "Eller's",
+};
+
+// Short descriptions for the info panel under the controls.
+const WIKI = "https://en.wikipedia.org/wiki/";
+const ABOUT = {
+  backtracker: {
+    text: "Walks randomly from cell to cell, knocking down walls into cells it hasn't visited yet. " +
+          "When it gets stuck it backs up along its own path until it finds a cell with an unvisited " +
+          "neighbour, then carries on. This makes long, winding corridors with relatively few dead ends. " +
+          "Watch the spark race back along its path whenever it backs up.",
+    links: [["Randomized depth-first search (Wikipedia)", WIKI + "Maze_generation_algorithm#Randomized_Depth-First_Search"]],
+  },
+  prim: {
+    text: "Keeps a list of “frontier” walls between the maze and the cells not yet in it. " +
+          "Each step it knocks down a random frontier wall and adds the cell behind it. Because it picks " +
+          "from anywhere along the edge of the maze, the maze grows outwards in every direction at once, " +
+          "with lots of short dead ends, and the spark jumps around the board.",
+    links: [["Randomized Prim's algorithm (Wikipedia)", WIKI + "Maze_generation_algorithm#Randomized_Prim%27s_algorithm"]],
+  },
+  wilson: {
+    text: "Starts with a single cell in the maze. Then, from a random cell outside the maze, it goes for a " +
+          "random walk (the purple trails) until it bumps into the maze. Whenever the walk crosses its own " +
+          "path, that loop is erased. When it reaches the maze, the whole walk becomes passage. The early " +
+          "walks wander for a long time, so this one is shown at 4 steps per frame. It is unbiased: every " +
+          "possible maze is equally likely.",
+    links: [
+      ["Wilson's algorithm (Wikipedia)", WIKI + "Maze_generation_algorithm#Wilson%27s_algorithm"],
+      ["Loop-erased random walk (Wikipedia)", WIKI + "Loop-erased_random_walk"],
+    ],
+  },
+  division: {
+    text: "Works backwards: it starts with the whole board open and adds walls instead of carving passages. " +
+          "It splits the board in two with a wall that has a single gap, then does the same to each half, " +
+          "and each half of those, until every chamber is only one cell wide or tall. This makes long " +
+          "straight walls and boxy rooms, so on a board this short some mazes are quick to solve.",
+    links: [["Recursive division method (Wikipedia)", WIKI + "Maze_generation_algorithm#Recursive_division_method"]],
+  },
+  hunt: {
+    text: "Like the backtracker, it walks randomly into unvisited cells until it gets stuck. But instead of " +
+          "backing up, it “hunts”: it scans the board column by column (the sweeping bar) for an " +
+          "unvisited cell next to the maze, joins it on, and starts walking again from there. This makes " +
+          "long winding corridors, similar to the backtracker.",
+    links: [],  // no Wikipedia article
+  },
+  eller: {
+    text: "Builds the maze one column at a time, from left to right. It tracks which cells in the current " +
+          "column are already connected (“sets”), randomly joins neighbours that aren't connected " +
+          "yet, then carves at least one passage from each set into the next column so nothing gets cut " +
+          "off. The last column joins everything up. It only ever needs to remember one column, so it can " +
+          "make mazes of any length.",
+    links: [["Mentioned under “Simple algorithms” (Wikipedia)", WIKI + "Maze_generation_algorithm#Simple_algorithms"]],
+  },
+};
+
+function showAbout(style) {
+  const about = ABOUT[style];
+  document.getElementById("infoTitle").textContent = NICE_NAMES[style];
+  document.getElementById("infoText").textContent = about.text;
+  const links = document.getElementById("infoLinks");
+  links.textContent = "";
+  if (!about.links.length) { links.textContent = "No Wikipedia article for this one."; return; }
+  about.links.forEach(([text, href], i) => {
+    if (i) links.append(" · ");
+    const a = document.createElement("a");
+    a.href = href; a.textContent = text; a.target = "_blank"; a.rel = "noopener";
+    links.append(a);
+  });
+}
+
+// ---- The world for the current round -------------------------------------------
+let grid = null;        // WALL or OPEN for every map pixel
+let runner = null;      // the explorer
+let revealedAt = null;  // when each map pixel was first seen (-1 = not yet)
+let wallTable = null;   // the colour of every wall block, including a border round the maze
+let exitP = -1;         // the exit pixel, or -1 when exploring everything
+let floorTotal = 0;     // how many passage pixels the maze has
+const cam = { x: 0.5, y: 0.5, angle: 0 };  // the explorer's eye: position and direction
+
+function reveal(p) {
+  if (revealedAt[p] >= 0) return;
+  revealedAt[p] = clock;
+  // Pillars (odd x and odd y) are always wall, so once two of the pixels
+  // beside a pillar have been seen, it's obvious the pillar is there too.
+  const x = p % WIDTH, y = Math.floor(p / WIDTH);
+  for (const [dx, dy] of DIRECTIONS) {
+    const px = x + dx, py = y + dy;
+    if (px % 2 === 1 && py % 2 === 1 && inMaze(px, py) && revealedAt[idx(px, py)] < 0) {
+      let seenBeside = 0;
+      for (const [ex, ey] of DIRECTIONS)
+        if (inMaze(px + ex, py + ey) && revealedAt[idx(px + ex, py + ey)] >= 0) seenBeside += 1;
+      if (seenBeside >= 2) revealedAt[idx(px, py)] = clock;
+    }
+  }
+}
+
+// Reveal the 8 pixels around the explorer, so the walls beside and behind it
+// show on the map even though the view only looks forwards.
+function revealAround(p) {
+  const x = p % WIDTH, y = Math.floor(p / WIDTH);
+  for (let dy = -1; dy <= 1; dy++)
+    for (let dx = -1; dx <= 1; dx++)
+      if (inMaze(x + dx, y + dy)) reveal(idx(x + dx, y + dy));
+}
+
+// Give every wall a colour. The hue drifts smoothly across the maze, so as the
+// explorer walks the colours around it change, and pillars (the wall pixels
+// at odd x and odd y, where walls meet) are darker, so walls look striped.
+// The table has a one-pixel border, because the edge of the maze is a wall too.
+function makeWallColours() {
+  const base = Math.random();
+  const phaseX = Math.random() * 6.3, phaseY = Math.random() * 6.3;
+  wallTable = [];
+  for (let y = -1; y <= HEIGHT; y++) {
+    for (let x = -1; x <= WIDTH; x++) {
+      const hue = base + WALL_HUE_SPREAD[0] * Math.sin(x * 0.29 + phaseX)
+                       + WALL_HUE_SPREAD[1] * Math.sin(y * 0.8 + x * 0.11 + phaseY);
+      const pillar = mod(x, 2) === 1 && mod(y, 2) === 1;
+      const [s, v] = pillar ? PILLAR_SV : PANEL_SV;
+      wallTable.push(hsvToRgb(hue, s, v));
+    }
+  }
+}
+const wallColour = (x, y) => wallTable[(y + 1) * (WIDTH + 2) + (x + 1)];
+
+// The exit is a glowing block just outside the maze, next to the exit pixel.
+function isExitDoor(x, y) {
+  return exitP >= 0 && x === WIDTH && y === Math.floor(exitP / WIDTH);
+}
+const doorPulse = () => 0.75 + 0.25 * Math.sin(clock / 180);
+
+function solid(x, y) {
+  return !inMaze(x, y) || grid[idx(x, y)] === WALL;
+}
+
+// ---- The explorer ---------------------------------------------------------------
+// Explores depth-first like the racers in maze_explorer.py, but it has a
+// heading, so it has to turn to face where it's going, and it walks back the
+// way it came out of dead ends.
+class Runner {
+  constructor(start, heading) {
+    this.order = new Uint32Array(WIDTH * HEIGHT);  // 0 = not visited, else 1, 2, 3... in visit order
+    this.onPath = new Uint8Array(WIDTH * HEIGHT);  // 1 = on the way back to the start
+    this.ruledOut = new Float64Array(WIDTH * HEIGHT).fill(-1);  // when it spotted this was a dead end (-1 = not)
+    this.path = [];
+    this.visits = 0;   // different pixels visited
+    this.deadEndsSpotted = 0;
+    this.ruledOutCount = 0;
+    this.steps = 0;    // pixels walked, including going back
+    this.heading = heading;
+    this.shown = start;  // where the map shows it (it moves halfway through a step)
+    this.enter(start);
+  }
+  get here() { return this.path[this.path.length - 1]; }
+  enter(p) {
+    this.visits += 1;
+    this.order[p] = this.visits;
+    this.onPath[p] = 1;
+    this.path.push(p);
+  }
+
+  // True if, looking along `heading` from pixel p, there's a straight run of
+  // passage to the exit, and the explorer has already seen the exit.
+  exitInSight(p, heading) {
+    if (exitP < 0 || revealedAt[exitP] < 0) return false;
+    let x = p % WIDTH, y = Math.floor(p / WIDTH);
+    const [dx, dy] = HEADINGS[heading];
+    while (true) {
+      x += dx; y += dy;
+      if (solid(x, y)) return false;
+      if (idx(x, y) === exitP) return true;
+    }
+  }
+
+  // Looking along `heading` from pixel p: has the explorer already seen that
+  // this passage is a straight dead end? That means every pixel of it, both
+  // walls beside it and the wall at the end have been seen, there are no side
+  // openings, and it isn't the exit. If so, returns the passage's pixels;
+  // otherwise (including "can't tell yet") returns null.
+  seenDeadEnd(p, heading) {
+    let x = p % WIDTH, y = Math.floor(p / WIDTH);
+    const [dx, dy] = HEADINGS[heading];
+    const [sx, sy] = [-dy, dx];  // one step sideways
+    const unseen = (x, y) => inMaze(x, y) && revealedAt[idx(x, y)] < 0;
+    const passage = [];
+    while (true) {
+      x += dx; y += dy;
+      if (unseen(x, y)) return null;               // can't see that far
+      if (solid(x, y)) return passage.length ? passage : null;  // the wall at the end
+      const q = idx(x, y);
+      if (q === exitP || this.order[q]) return null;
+      for (const side of [1, -1]) {
+        const ax = x + sx * side, ay = y + sy * side;
+        if (unseen(ax, ay) || !solid(ax, ay)) return null;  // unknown, or an opening
+      }
+      passage.push(q);
+    }
+  }
+
+  // Cross a dead end off, so it shows on the map and is never walked.
+  ruleOut(passage) {
+    this.deadEndsSpotted += 1;
+    for (const q of passage) {
+      if (this.ruledOut[q] < 0) { this.ruledOut[q] = clock; this.ruledOutCount += 1; }
+    }
+  }
+
+  // Decide the next move: { heading, p, back }, or null when there's nowhere
+  // left to go (it has explored everything and is back at the start).
+  nextMove() {
+    const here = this.here;
+    const x = here % WIDTH, y = Math.floor(here / WIDTH);
+    const choices = [];
+    HEADINGS.forEach(([dx, dy], heading) => {
+      const nx = x + dx, ny = y + dy;
+      if (solid(nx, ny)) return;
+      const n = idx(nx, ny);
+      if (this.order[n] || this.ruledOut[n] >= 0) return;  // been there, or known dead end
+      const deadEnd = this.seenDeadEnd(here, heading);
+      if (deadEnd) { this.ruleOut(deadEnd); return; }
+      choices.push({ heading, p: n, back: false });
+    });
+    if (choices.length) {
+      const toExit = choices.find(c => this.exitInSight(here, c.heading));
+      if (toExit) return toExit;
+      const ahead = choices.find(c => c.heading === this.heading);
+      if (ahead && Math.random() < STRAIGHT_BIAS) return ahead;
+      return choice(choices);
+    }
+    if (this.path.length === 1) return null;
+    // Dead end: go back one pixel.
+    const prev = this.path[this.path.length - 2];
+    const heading = HEADINGS.findIndex(([dx, dy]) => idx(x + dx, y + dy) === prev);
+    return { heading, p: prev, back: true };
+  }
+}
+
+// ---- The first-person view --------------------------------------------------------
+// Shoot one ray from (px, py) in direction (rx, ry) until it hits a wall. This
+// is the standard grid-stepping (DDA) method: work out how far along the ray
+// each vertical and horizontal grid line is, and always step to whichever is
+// nearer. Every pixel the ray crosses within SIGHT_DISTANCE gets revealed on
+// the map; anything further away is too dark to make out.
+//
+// Two kinds of distance are used. The ray's steps measure distance straight
+// ahead of the camera, which is right for how tall to draw a wall (otherwise
+// walls bulge, like a fish-eye lens). But for how far the explorer can SEE,
+// it's the real distance along the ray that matters, or things off to the
+// side would count as closer than they are: that's the straight-ahead
+// distance times rayLength.
+function castRay(px, py, rx, ry) {
+  let mx = Math.floor(px), my = Math.floor(py);
+  const rayLength = Math.hypot(rx, ry);
+  const deltaX = rx === 0 ? 1e30 : Math.abs(1 / rx);  // ray length per 1 step in x
+  const deltaY = ry === 0 ? 1e30 : Math.abs(1 / ry);
+  const stepX = rx < 0 ? -1 : 1, stepY = ry < 0 ? -1 : 1;
+  let sideX = rx < 0 ? (px - mx) * deltaX : (mx + 1 - px) * deltaX;  // distance to the next x line
+  let sideY = ry < 0 ? (py - my) * deltaY : (my + 1 - py) * deltaY;
+  let side = 0;
+  for (let i = 0; i < 200; i++) {
+    const entering = Math.min(sideX, sideY);  // how far ahead the next pixel starts
+    const seenFrom = entering * rayLength;     // ...and how far away that really is
+    if (sideX < sideY) { sideX += deltaX; mx += stepX; side = 0; }
+    else { sideY += deltaY; my += stepY; side = 1; }
+    if (inMaze(mx, my) && seenFrom <= SIGHT_DISTANCE) reveal(idx(mx, my));
+    if (solid(mx, my)) break;
+  }
+  // Distance measured straight ahead (not along the ray), so walls don't bulge.
+  const dist = Math.max(0.05, side === 0 ? sideX - deltaX : sideY - deltaY);
+  let rgb;
+  if (isExitDoor(mx, my)) {
+    // The exit is a light, so it can be seen from any distance, and seeing
+    // it tells the explorer where the exit is.
+    rgb = scaled(DOOR_RGB, doorPulse());
+    reveal(exitP);
+  } else {
+    rgb = scaled(wallColour(mx, my), fogAt(dist * rayLength) * (side === 1 ? SIDE_SHADE : 1));
+  }
+  return { dist, rgb };
+}
+
+// How bright something `dist` blocks away is: full brightness close up,
+// fading to black at the sight distance (like carrying a lantern).
+const fogAt = dist => Math.pow(clamp01((SIGHT_DISTANCE + 0.5 - dist) / SIGHT_DISTANCE), FOG_CURVE);
+
+// The trail colour of the maze pixel the explorer would see on the floor `dist`
+// blocks ahead along a ray, or null if it hasn't walked there.
+function floorTrail(rx, ry, dist) {
+  const fx = Math.floor(cam.x + rx * dist), fy = Math.floor(cam.y + ry * dist);
+  if (!inMaze(fx, fy)) return null;
+  const p = idx(fx, fy);
+  if (!runner.order[p]) return null;
+  const level = runner.onPath[p] ? 1 : DEAD_END_LEVEL;
+  return hsvToRgb(runner.order[p] * RAINBOW_STEP, 1, level * FLOOR_TRAIL_LEVEL * fogAt(dist * Math.hypot(rx, ry)));
+}
+
+// Draw the view. `fade` dims it (0 = black), `white` washes it out to white.
+function drawView(fade = 1, white = 0) {
+  const { x: vx, y: vy, w, h } = VIEW;
+  const scale = h * WALL_SCALE;       // how tall a wall at distance 1 is, in LEDs
+  const plane = (w / 2) / scale;      // how wide the view is (this keeps blocks square)
+  const dirX = Math.cos(cam.angle), dirY = Math.sin(cam.angle);
+  const planeX = -dirY * plane, planeY = dirX * plane;  // points to the right of the view
+  const horizon = h / 2;
+
+  // The background for each row: dark ceiling, floor getting lighter towards us.
+  const bg = [];
+  for (let r = 0; r < h; r++) {
+    const below = (r + 0.5 - horizon) / (h - horizon);
+    bg.push(below > 0 ? FLOOR_RGB.map(c => c * below * below) : CEILING_RGB);
+  }
+
+  const sum = new Float32Array(h * 3);
+  for (let col = 0; col < w; col++) {
+    sum.fill(0);
+    for (let s = 0; s < SUBRAYS; s++) {
+      const camX = 2 * (col + (s + 0.5) / SUBRAYS) / w - 1;  // -1 = left edge, +1 = right edge
+      const rx = dirX + planeX * camX, ry = dirY + planeY * camX;
+      const hit = castRay(cam.x, cam.y, rx, ry);
+      const height = scale / hit.dist;
+      const top = horizon - height / 2, bottom = horizon + height / 2;
+      for (let r = 0; r < h; r++) {
+        // How much of this LED the wall covers (0 to 1), so wall edges are soft.
+        const cover = clamp01(Math.min(r + 1, bottom) - Math.max(r, top));
+        let back = bg[r];
+        // Below the horizon and not hidden by the wall: is there trail on the
+        // floor here? The eye is half a block up, so a floor LED this far
+        // below the horizon shows the floor this far ahead.
+        const below = r + 0.5 - horizon;
+        if (below > 0 && cover < 1 && FLOOR_TRAIL_LEVEL > 0) {
+          const trail = floorTrail(rx, ry, scale * 0.5 / below);
+          if (trail) back = trail;
+        }
+        for (let k = 0; k < 3; k++) sum[r * 3 + k] += back[k] * (1 - cover) + hit.rgb[k] * cover;
+      }
+    }
+    for (let r = 0; r < h; r++) {
+      const rgb = [0, 1, 2].map(k => {
+        const c = sum[r * 3 + k] / SUBRAYS;
+        return Math.floor((c + (255 - c) * white) * fade);
+      });
+      gfx.setPen(rgb);
+      gfx.pixel(vx + col, vy + r);
+    }
+  }
+}
+
+// ---- The map -------------------------------------------------------------------
+// `shift` turns the rainbow (for the celebration) and `deadEndLevel` is how
+// bright trail it has backed out of is.
+function drawMap(shift = 0, deadEndLevel = DEAD_END_LEVEL) {
+  const { x: ox, y: oy } = MAP;
+
+  // A wall all the way round the map (the parts off the board just aren't
+  // drawn), so the maze is closed off from the view beside it. This is the
+  // same wall the view shows at the edge of the maze, and the exit door
+  // glows in it once the explorer has seen the exit.
+  const exitSeen = exitP >= 0 && revealedAt[exitP] >= 0;
+  for (let y = -1; y <= HEIGHT; y++) {
+    for (let x = -1; x <= WIDTH; x++) {
+      if (inMaze(x, y)) continue;
+      gfx.setPen(isExitDoor(x, y) && exitSeen ? scaled(WHITE, doorPulse()) : MAP_WALL_RGB);
+      gfx.pixel(ox + x, oy + y);
+    }
+  }
+
+  for (let p = 0; p < WIDTH * HEIGHT; p++) {
+    const seen = revealedAt[p];
+    if (seen < 0) continue;
+    const f = clamp01((clock - seen) / REVEAL_FADE_MS);
+    if (f <= 0) continue;
+    const x = p % WIDTH, y = Math.floor(p / WIDTH);
+    let rgb;
+    if (grid[p] === WALL) rgb = scaled(MAP_WALL_RGB, f);
+    else if (runner.order[p]) {
+      const level = runner.onPath[p] ? 1 : deadEndLevel;
+      rgb = hsvToRgb(runner.order[p] * RAINBOW_STEP - shift, 1, level * f);
+    } else if (runner.ruledOut[p] >= 0) {
+      // A dead end it spotted: a quick flash fading back to black.
+      const t = clamp01((clock - runner.ruledOut[p]) / RULED_OUT_FLASH_MS);
+      if (t >= 1) continue;
+      rgb = scaled(RULED_OUT_FLASH_RGB, (1 - t) * f);
+    } else continue;  // seen but not walked: leave it black
+    gfx.setPen(rgb);
+    gfx.pixel(ox + x, oy + y);
+  }
+  if (exitP >= 0 && revealedAt[exitP] >= 0 && !runner.order[exitP]) {
+    gfx.setPen(scaled(WHITE, doorPulse()));
+    gfx.pixel(ox + exitP % WIDTH, oy + Math.floor(exitP / WIDTH));
+  }
+  gfx.setPen(WHITE);
+  gfx.pixel(ox + runner.shown % WIDTH, oy + Math.floor(runner.shown / WIDTH));
+}
+
+// Draw a whole frame into gfx.
+function render({ fade = 1, white = 0, shift = 0, deadEndLevel = DEAD_END_LEVEL } = {}) {
+  gfx.setPen(BLACK_RGB);
+  gfx.clear();
+  drawLabel();
+  if (!runner) return;
+  drawView(fade, white);
+  drawMap(shift, deadEndLevel);
+}
+
+// ---- Timing and animation helpers ----------------------------------------------
+// Call draw(t) every frame with t going from 0 to 1 over `ms`.
+function* animate(ms, draw) {
+  const start = clock;
+  while (true) {
+    const t = clamp01((clock - start) / ms);
+    draw(t);
+    if (t >= 1) return;
+    yield;
+  }
+}
+
+// Turn by a number of quarter turns: +1 right, -1 left, +/-2 all the way round.
+function* turn(quarters) {
+  const from = cam.angle, to = from + quarters * Math.PI / 2;
+  const ms = Math.abs(quarters) === 2 ? TURN_AROUND_MS : TURN_MS;
+  yield* animate(ms, t => { cam.angle = from + (to - from) * smooth(t); render(); });
+  runner.heading = mod(runner.heading + quarters, 4);
+  cam.angle = runner.heading * Math.PI / 2;  // tidy up rounding
+}
+
+function* turnToFace(heading) {
+  const quarters = mod(heading - runner.heading, 4);  // 1 = right, 2 = round, 3 = left
+  if (quarters === 1) yield* turn(1);
+  else if (quarters === 3) yield* turn(-1);
+  else if (quarters === 2) yield* turn(Math.random() < 0.5 ? 2 : -2);
+}
+
+// Walk to the neighbouring pixel p. Steady speed (no easing), so a run of
+// steps down a long corridor is one smooth glide.
+function* walkTo(p, speedup = 1) {
+  const fromX = cam.x, fromY = cam.y;
+  const toX = p % WIDTH + 0.5, toY = Math.floor(p / WIDTH) + 0.5;
+  yield* animate(MOVE_MS / speedup, t => {
+    cam.x = fromX + (toX - fromX) * t;
+    cam.y = fromY + (toY - fromY) * t;
+    if (t >= 0.5) runner.shown = p;
+    render();
+  });
+  runner.steps += 1;
+  revealAround(p);
+}
+
+// ---- Status line (web-only) -------------------------------------------------------
+const $ = id => document.getElementById(id);
+function setStatus(html) { $("status").innerHTML = html; }
+function updateStats() {
+  // Explored = walked, or seen to be a dead end.
+  const pct = Math.round(100 * (runner.visits + runner.ruledOutCount) / floorTotal);
+  $("stats").innerHTML = `<b>${pct}%</b> explored &middot; <b>${runner.steps}</b> steps &middot; ` +
+    `<b>${runner.deadEndsSpotted}</b> dead ends spotted`;
+}
+
+// ---- The whole show, as one long generator ---------------------------------------
+let roundNumber = 0;
+
+function* playForever() {
+  while (true) {
+    runner = null;
+    let style = options.style;
+    if (style === "cycle") style = MAZE_CYCLE[roundNumber % MAZE_CYCLE.length];
+    else if (style === "random") style = choice(MAZE_CYCLE);
+    roundNumber += 1;
+    const name = `Round ${roundNumber} &middot; <b>${NICE_NAMES[style]}</b>`;
+    showAbout(style);
+    $("stats").textContent = "";
+
+    // The algorithm's name on its own for a moment.
+    if (options.names) {
+      setStatus(`${name}`);
+      showLabel(LABELS[style]);
+      while (label) { render(); yield; }
+    }
+
+    // Carve the maze all at once: it's hidden, so there's nothing to watch.
+    grid = new Uint8Array(WIDTH * HEIGHT);
+    for (const _ of GENERATORS[style](grid)) { /* run to the end */ }
+    floorTotal = grid.reduce((n, v) => n + (v !== WALL ? 1 : 0), 0);
+    makeWallColours();
+    revealedAt = new Float64Array(WIDTH * HEIGHT).fill(-1);
+
+    // Start on the left edge facing into the maze; the exit is on the right.
+    const findExit = options.goal === "exit";
+    const start = idx(0, randrange(ROWS) * 2);
+    exitP = findExit ? idx(WIDTH - 1, randrange(ROWS) * 2) : -1;
+    runner = new Runner(start, 0);
+    cam.x = 0.5; cam.y = Math.floor(start / WIDTH) + 0.5; cam.angle = 0;
+    revealAround(start);
+
+    setStatus(`${name} &middot; ${findExit ? "looking for the exit" : "exploring"}`);
+    updateStats();
+    yield* animate(FADE_IN_MS, t => render({ fade: t }));
+
+    // Explore.
+    let foundExit = false;
+    while (true) {
+      const move = runner.nextMove();
+      if (!move) break;  // explored everything and back at the start
+      if (move.back && mod(move.heading - runner.heading, 4) === 2) {
+        yield* animate(DEAD_END_PAUSE_MS, () => render());  // a moment to take in the dead end
+      }
+      yield* turnToFace(move.heading);
+      // Look before stepping: having turned, it can now see down the passage.
+      // If that shows it's a dead end, cross it off and choose again.
+      if (!move.back) {
+        const deadEnd = runner.seenDeadEnd(runner.here, move.heading);
+        if (deadEnd) {
+          runner.ruleOut(deadEnd);
+          updateStats();
+          yield* animate(SPOTTED_PAUSE_MS, () => render());
+          continue;
+        }
+      }
+      yield* walkTo(move.p, move.back ? BACKTRACK_SPEEDUP : 1);
+      if (move.back) { runner.onPath[runner.path.pop()] = 0; }
+      else runner.enter(move.p);
+      updateStats();
+      if (move.p === exitP) { foundExit = true; break; }
+    }
+
+    // ---- Celebration ----
+    setStatus(`${name} &middot; <b>${foundExit ? "found the exit!" : "explored it all!"}</b>`);
+    if (foundExit) {
+      // Face the glowing door and walk into the light.
+      yield* turnToFace(0);
+      const x0 = cam.x;
+      yield* animate(EXIT_WALK_MS, t => { cam.x = x0 + 0.42 * t; render({ white: t * t }); });
+    }
+
+    // Reveal the rest of the map in a wave spreading out from the explorer.
+    const rx = runner.here % WIDTH, ry = Math.floor(runner.here / WIDTH);
+    for (let p = 0; p < WIDTH * HEIGHT; p++) {
+      if (revealedAt[p] >= 0) continue;
+      const d = Math.max(Math.abs(p % WIDTH - rx), Math.abs(Math.floor(p / WIDTH) - ry));
+      revealedAt[p] = clock + d * REVEAL_WAVE_MS;
+    }
+
+    // The view fades out while the rainbow flows along the trail. When it found
+    // the exit, the dead ends fade away, leaving the route it took.
+    let shift = 0;
+    yield* animate(CELEBRATE_MS, t => {
+      shift += 0.012;
+      render({
+        fade: 1 - clamp01(t * 3), white: foundExit ? 1 : 0, shift,
+        deadEndLevel: foundExit ? DEAD_END_LEVEL * (1 - 0.75 * clamp01(t * 2)) : 1,
+      });
+    });
+
+    // Wipe left to right.
+    yield* animate(WIPE_MS, t => {
+      const x = Math.floor(t * BOARD_W);  // where the bar is
+      shift += 0.012;
+      render({ fade: 0, shift, deadEndLevel: foundExit ? DEAD_END_LEVEL * 0.25 : 1 });
+      gfx.setPen(BLACK_RGB);
+      if (x > 0) gfx.rectangle(0, 0, x, BOARD_H);
+      if (x < BOARD_W) { gfx.setPen(WHITE); gfx.line(x, 0, x, BOARD_H); }
+    });
+  }
+}
+
+// =============================================================================
+// Painting the LEDs onto the canvas (this part has no Python equivalent: on
+// the real board, the hardware does it).
+// =============================================================================
+const canvas = document.getElementById("leds");
+const stage = document.getElementById("stage");
+const ctx = canvas.getContext("2d");
+const glowCanvas = document.createElement("canvas");  // board-sized image used for the glow
+const glowCtx = glowCanvas.getContext("2d");
+let glowImage = null;
+function resizeGlow() {
+  glowCanvas.width = BOARD_W; glowCanvas.height = BOARD_H;
+  glowImage = glowCtx.createImageData(BOARD_W, BOARD_H);
+}
+resizeGlow();
+const supportsFilter = typeof ctx.filter === "string";
+
+const LED_FILL = 0.72;      // LED size as a fraction of the LED pitch
+const CORNER = 0.14;        // corner radius as a fraction of the LED size
+const BORDER = 1.1;         // board margin around the LEDs, in pitches
+const OFF_RGB = [20, 21, 24];
+
+let geom = null;
+let ledPath = null;
+const gradientCache = new Map();
+
+function layout() {
+  const dpr = window.devicePixelRatio || 1;
+  // Fill the page width, but don't let a square board get taller than most
+  // of the window.
+  const maxHeight = Math.max(200, Math.min(window.innerHeight * 0.75, 760));
+  const pitch = Math.min(stage.clientWidth / (BOARD_W + BORDER * 2), maxHeight / (BOARD_H + BORDER * 2));
+  const cssWidth = pitch * (BOARD_W + BORDER * 2);
+  const cssHeight = pitch * (BOARD_H + BORDER * 2);
+  canvas.style.width = cssWidth + "px";
+  canvas.style.height = cssHeight + "px";
+  canvas.width = Math.round(cssWidth * dpr);
+  canvas.height = Math.round(cssHeight * dpr);
+  const p = pitch * dpr;
+  const size = p * LED_FILL;
+  geom = { pitch: p, size, ox: p * BORDER, oy: p * BORDER };
+
+  // One LED-shaped path, centred on (0, 0), reused for every LED.
+  const r = size * CORNER, h = size / 2;
+  ledPath = new Path2D();
+  ledPath.moveTo(-h + r, -h);
+  ledPath.arcTo(h, -h, h, h, r);
+  ledPath.arcTo(h, h, -h, h, r);
+  ledPath.arcTo(-h, h, -h, -h, r);
+  ledPath.arcTo(-h, -h, h, -h, r);
+  ledPath.closePath();
+  gradientCache.clear();
+}
+
+// Real LEDs are far brighter than a screen, so dim values that are clearly
+// visible on the board look almost black on a monitor. This curve lifts them.
+let curve = new Uint8ClampedArray(256);
+function buildCurve() {
+  for (let v = 0; v < 256; v++) curve[v] = Math.round(255 * Math.pow(v / 255, 0.6) * options.brightness);
+}
+
+// A radial gradient for one colour: a brighter core (the LED die) fading to
+// darker edges. Gradients are made around (0, 0) and reused at every LED by
+// moving the canvas origin, so each colour only needs one.
+function ledGradient(r, g, b) {
+  const key = (r >> 2) << 12 | (g >> 2) << 6 | (b >> 2);
+  let grad = gradientCache.get(key);
+  if (grad) return grad;
+  if (gradientCache.size > 4000) gradientCache.clear();
+  const peak = Math.max(r, g, b) / 255;
+  const white = 0.45 * peak;  // brighter colours get a whiter core
+  const core = [r + (255 - r) * white, g + (255 - g) * white, b + (255 - b) * white];
+  const mid = [r, g, b];
+  const edge = [r * 0.5, g * 0.5, b * 0.5];
+  // The LED's light adds on top of how the unlit LED looks, so a colour of
+  // zero is exactly the "off" colour and fading LEDs never dip below it.
+  const onTopOfOff = c => `rgb(${c.map((v, i) => Math.round(OFF_RGB[i] + v * (255 - OFF_RGB[i]) / 255))})`;
+  grad = ctx.createRadialGradient(0, 0, 0, 0, 0, geom.size * 0.72);
+  grad.addColorStop(0, onTopOfOff(core));
+  grad.addColorStop(0.35, onTopOfOff(mid));
+  grad.addColorStop(1, onTopOfOff(edge));
+  gradientCache.set(key, grad);
+  return grad;
+}
+
+function paint() {
+  const { pitch, size, ox, oy } = geom;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = "#050506";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  // Glow: the board-sized picture, scaled up smoothly (and blurred if the browser
+  // can), added on top of the black board so it shows in the gaps.
+  const fb = gfx.fb, data = glowImage.data;
+  for (let i = 0, j = 0; i < fb.length; i += 3, j += 4) {
+    data[j] = curve[fb[i]]; data[j + 1] = curve[fb[i + 1]]; data[j + 2] = curve[fb[i + 2]]; data[j + 3] = 255;
+  }
+  if (options.glow) {
+    glowCtx.putImageData(glowImage, 0, 0);
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+    ctx.globalAlpha = 0.55;
+    ctx.imageSmoothingEnabled = true;
+    if (supportsFilter) ctx.filter = `blur(${pitch * 0.45}px)`;
+    ctx.drawImage(glowCanvas, ox, oy, BOARD_W * pitch, BOARD_H * pitch);
+    ctx.restore();
+  }
+
+  // The LEDs themselves.
+  const offFill = `rgb(${OFF_RGB})`;
+  for (let y = 0; y < BOARD_H; y++) {
+    for (let x = 0; x < BOARD_W; x++) {
+      const j = (y * BOARD_W + x) * 4;
+      const r = data[j], g = data[j + 1], b = data[j + 2];
+      ctx.setTransform(1, 0, 0, 1, ox + (x + 0.5) * pitch, oy + (y + 0.5) * pitch);
+      ctx.fillStyle = (r | g | b) ? ledGradient(r, g, b) : offFill;
+      ctx.fill(ledPath);
+    }
+  }
+}
+
+// =============================================================================
+// The animation loop: plays the part of the launcher's main loop.
+// =============================================================================
+let show = playForever();
+let budget = 0;
+let last = performance.now();
+
+function frame(now) {
+  const dt = Math.min(now - last, 100);  // don't try to catch up after a background tab
+  last = now;
+  if (!options.paused) budget += dt * options.speed;
+  let steps = 0;
+  while (budget >= FRAME_MS && steps < 1000) {
+    clock += FRAME_MS;
+    show.next();
+    budget -= FRAME_MS;
+    steps += 1;
+  }
+  paint();
+  requestAnimationFrame(frame);
+}
+
+function newMaze() {
+  label = null;
+  show = playForever();
+}
+
+// ---- Controls -----------------------------------------------------------------
+$("style").addEventListener("change", e => { options.style = e.target.value; roundNumber = 0; newMaze(); });
+$("goal").addEventListener("change", e => { options.goal = e.target.value; newMaze(); });
+
+function describeBoard(key) {
+  const b = BOARDS[key];
+  const link = `<a href="${b.url}" target="_blank" rel="noopener">${b.name}</a>`;
+  $("boardIntro").innerHTML = key === "galactic"
+    ? `A simulation of the 53&times;11 LED matrix on Pimoroni's ${link}.`
+    : `A preview of how this would look on the ${b.w}&times;${b.h} LED matrix of Pimoroni's ${link}, ` +
+      `with the view on top and the map underneath.`;
+}
+$("board").addEventListener("change", e => {
+  setBoardSize(e.target.value);
+  gfx.resize();
+  resizeGlow();
+  describeBoard(e.target.value);
+  layout();
+  roundNumber = 0;
+  newMaze();
+});
+window.addEventListener("resize", layout);
+
+$("speed").addEventListener("input", e => {
+  options.speed = Math.pow(2, Number(e.target.value));
+  const s = options.speed;
+  $("speedValue").textContent = (s >= 1 ? s.toFixed(s % 1 ? 2 : 0) : s.toFixed(2)).replace(/\.?0+$/, "") + "×";
+});
+
+$("bright").addEventListener("input", e => {
+  options.brightness = Number(e.target.value) / 100;
+  $("brightValue").textContent = e.target.value + "%";
+  buildCurve();
+  gradientCache.clear();
+});
+
+function togglePause() {
+  options.paused = !options.paused;
+  $("pause").textContent = options.paused ? "Play" : "Pause";
+}
+$("pause").addEventListener("click", togglePause);
+$("newMaze").addEventListener("click", newMaze);
+$("glow").addEventListener("change", e => { options.glow = e.target.checked; });
+$("names").addEventListener("change", e => { options.names = e.target.checked; });
+
+document.addEventListener("keydown", e => {
+  if (e.target.tagName === "SELECT" || e.target.tagName === "INPUT" && e.target.type !== "range" && e.target.type !== "checkbox") return;
+  if (e.code === "Space") { e.preventDefault(); togglePause(); }
+  if (e.key === "n" || e.key === "N") newMaze();
+});
+
+new ResizeObserver(layout).observe(stage);
+buildCurve();
+layout();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

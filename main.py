@@ -50,7 +50,7 @@ while True:
         import fire as effect
         break
     if pressed() == GalacticUnicorn.SWITCH_B:
-        import supercomputer as effect  # noqa: F811
+        import maze_crawler as effect   # noqa: F811
         break
     if pressed() == GalacticUnicorn.SWITCH_C:
         import rainbow as effect        # noqa: F811
